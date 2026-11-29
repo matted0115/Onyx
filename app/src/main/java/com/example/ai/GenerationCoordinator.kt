@@ -44,6 +44,7 @@ import java.util.concurrent.ConcurrentHashMap
 private const val TAG = "GenerationCoordinator"
 private const val STREAM_TIMEOUT_MS = 60_000L
 private const val DEEP_STREAM_TIMEOUT_MS = 180_000L
+private const val MAX_OUTPUT_TOKEN_CAP = 65_536
 
 class GenerationCoordinator private constructor(private val appContext: Context) {
 
@@ -160,6 +161,12 @@ class GenerationCoordinator private constructor(private val appContext: Context)
         val job = coordinatorScope.launch {
             val thread = chatDao.getThreadById(threadId) ?: return@launch
             val now = System.currentTimeMillis()
+            chatDao.updateMessageConfig(
+                messageId = targetAssistantMessageId,
+                modelId = settings.model.modelId,
+                thinkingLevel = settings.thinkingLevel.key,
+                mediaResolution = settings.mediaResolution.key
+            )
             chatDao.updateMessageProgress(
                 messageId = targetAssistantMessageId,
                 content = "",
@@ -214,14 +221,29 @@ class GenerationCoordinator private constructor(private val appContext: Context)
         }
     }
 
+    suspend fun deleteThreadAndAttachments(threadId: String) {
+        cancelGeneration(threadId)
+        val messages = chatDao.getMessagesOnce(threadId)
+        messages.forEach { msg ->
+            AttachmentJsonCodec.decode(msg.attachmentsJson).forEach { att ->
+                runCatching { File(att.localFilePath).delete() }
+                att.thumbnailPath?.let { thumb -> runCatching { File(thumb).delete() } }
+            }
+        }
+        chatDao.deleteThread(threadId)
+    }
+
     private fun registerJob(threadId: String, job: Job) {
         activeJobs[threadId] = job
         _activeThreadIds.update { it + threadId }
         job.invokeOnCompletion {
-            activeJobs.remove(threadId, job)
-            _activeThreadIds.update { it - threadId }
-            _liveStreams.update { it - threadId }
-            syncForegroundService(latestTitle = "", latestStatus = "")
+            // Only remove thread state if this exact job is still the active job for threadId.
+            // Prevents a cancelled/older job from wiping state for a newer job on the same thread.
+            if (activeJobs.remove(threadId, job)) {
+                _activeThreadIds.update { it - threadId }
+                _liveStreams.update { it - threadId }
+                syncForegroundService(latestTitle = "", latestStatus = "")
+            }
         }
     }
 
@@ -243,28 +265,43 @@ class GenerationCoordinator private constructor(private val appContext: Context)
             )
         }
 
-        syncForegroundService(
-            latestTitle = threadTitle,
-            latestStatus = if (settings.thinkingLevel != ThinkingLevelOption.OFF) {
-                "Thinking with ${settings.model.shortName}…"
-            } else {
-                "Generating with ${settings.model.shortName}…"
-            }
-        )
-
         val answerBuilder = StringBuilder()
         val thoughtBuilder = StringBuilder()
         var lastDbFlushAt = startedAt
 
         try {
             val allMessages = chatDao.getMessagesOnce(threadId)
-            val promptHistoryMessages = allMessages.filter {
-                it.id != assistantMessageId &&
-                    (it.role == "user" || (it.role == "model" && it.content.isNotBlank()))
+            val targetIdx = allMessages.indexOfFirst { it.id == assistantMessageId }
+            val priorMessages = if (targetIdx >= 0) allMessages.take(targetIdx) else allMessages
+
+            val promptHistoryMessages = normalizeTurnHistory(priorMessages)
+            if (promptHistoryMessages.isEmpty()) {
+                throw IllegalStateException("No user prompt found to generate a response.")
             }
 
-            val contents = buildRequestContents(promptHistoryMessages, settings)
             val resolvedModel = resolveEffectiveModel(settings, promptHistoryMessages)
+            if (resolvedModel.modelId != settings.model.modelId) {
+                chatDao.updateMessageConfig(
+                    messageId = assistantMessageId,
+                    modelId = resolvedModel.modelId,
+                    thinkingLevel = settings.thinkingLevel.key,
+                    mediaResolution = settings.mediaResolution.key
+                )
+                chatDao.getThreadById(threadId)?.let { thread ->
+                    chatDao.upsertThread(thread.copy(modelId = resolvedModel.modelId))
+                }
+            }
+
+            syncForegroundService(
+                latestTitle = threadTitle,
+                latestStatus = if (settings.thinkingLevel != ThinkingLevelOption.OFF) {
+                    "Thinking with ${resolvedModel.shortName}…"
+                } else {
+                    "Generating with ${resolvedModel.shortName}…"
+                }
+            )
+
+            val contents = buildRequestContents(promptHistoryMessages, settings)
             val model = buildGenerativeModel(settings, resolvedModel)
 
             val hasHeavyInput = promptHistoryMessages.lastOrNull()?.let { last ->
@@ -325,7 +362,7 @@ class GenerationCoordinator private constructor(private val appContext: Context)
                         }
 
                         val now = System.currentTimeMillis()
-                        if (now - lastDbFlushAt >= 450L) {
+                        if (now - lastDbFlushAt >= 400L) {
                             lastDbFlushAt = now
                             chatDao.updateMessageProgress(
                                 messageId = assistantMessageId,
@@ -393,7 +430,7 @@ class GenerationCoordinator private constructor(private val appContext: Context)
                 content = partial,
                 thoughtProcess = thoughtBuilder.toString(),
                 status = MessageStatus.ERROR.name,
-                errorMessage = "Response timed out. Tap Retry to resume or lower Thinking Level.",
+                errorMessage = "Response timed out. Tap Retry or lower Thinking Level.",
                 durationMs = elapsed
             )
             chatDao.updateThreadGenerationState(
@@ -425,6 +462,41 @@ class GenerationCoordinator private constructor(private val appContext: Context)
                 preview = null
             )
         }
+    }
+
+    /**
+     * Ensures valid alternating user/model turns starting with a user message and ending with
+     * a user message, filtering out blank/failed model responses.
+     */
+    private fun normalizeTurnHistory(messages: List<ChatMessageEntity>): List<ChatMessageEntity> {
+        val valid = messages.filter { msg ->
+            if (msg.role == "user") {
+                msg.content.isNotBlank() || AttachmentJsonCodec.decode(msg.attachmentsJson).isNotEmpty()
+            } else {
+                msg.role == "model" && msg.content.isNotBlank() && msg.status != MessageStatus.ERROR.name
+            }
+        }
+
+        val normalized = mutableListOf<ChatMessageEntity>()
+        for (msg in valid) {
+            if (normalized.isEmpty()) {
+                if (msg.role == "user") {
+                    normalized.add(msg)
+                }
+            } else {
+                val prev = normalized.last()
+                if (prev.role == msg.role) {
+                    // Replace consecutive same-role message with the latest one to satisfy alternating turn contract.
+                    normalized[normalized.lastIndex] = msg
+                } else {
+                    normalized.add(msg)
+                }
+            }
+        }
+        while (normalized.isNotEmpty() && normalized.last().role != "user") {
+            normalized.removeAt(normalized.lastIndex)
+        }
+        return normalized
     }
 
     private fun resolveEffectiveModel(
@@ -464,12 +536,22 @@ class GenerationCoordinator private constructor(private val appContext: Context)
                     "Commit app/google-services.json or add the GOOGLE_SERVICES_JSON GitHub Actions secret, then rebuild and update."
             )
 
+        val thinkingBudgetTokens = settings.thinkingLevel.budgetTokens
+        // Ensure maxOutputTokens always has generous headroom above thinkingBudget so High/Max
+        // thinking never fails with INVALID_ARGUMENT or truncates the final answer.
+        val effectiveMaxTokens = if (resolvedModel.supportsThinking && thinkingBudgetTokens > 0) {
+            maxOf(settings.maxOutputTokens, thinkingBudgetTokens + 4096)
+                .coerceAtMost(MAX_OUTPUT_TOKEN_CAP)
+        } else {
+            settings.maxOutputTokens
+        }
+
         val config = generationConfig {
             temperature = settings.temperature
-            maxOutputTokens = settings.maxOutputTokens
+            maxOutputTokens = effectiveMaxTokens
             if (resolvedModel.supportsThinking) {
                 thinkingConfig = thinkingConfig {
-                    thinkingBudget = settings.thinkingLevel.budgetTokens
+                    thinkingBudget = thinkingBudgetTokens
                     includeThoughts = settings.thinkingLevel != ThinkingLevelOption.OFF
                 }
             }

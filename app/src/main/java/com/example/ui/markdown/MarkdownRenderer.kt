@@ -6,13 +6,16 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -44,12 +47,15 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
@@ -237,6 +243,7 @@ fun OnyxMarkdownContent(
     showLineNumbers: Boolean,
     onDownloadCode: (MarkdownBlock.CodeBlock) -> Unit,
     onSaveCodeAs: (MarkdownBlock.CodeBlock) -> Unit,
+    isStreaming: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val blocks = remember(markdown) { parseMarkdownBlocks(markdown) }
@@ -249,7 +256,10 @@ fun OnyxMarkdownContent(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            blocks.forEach { block ->
+            blocks.forEachIndexed { index, block ->
+                val isLastBlock = index == blocks.lastIndex
+                val cursorSuffix = if (isStreaming && isLastBlock) " ▍" else ""
+
                 when (block) {
                     is MarkdownBlock.Heading -> {
                         val style = when (block.level) {
@@ -259,7 +269,7 @@ fun OnyxMarkdownContent(
                             else -> MaterialTheme.typography.titleSmall
                         }
                         Text(
-                            text = parseInlineMarkdown(block.text, primaryColor, codeInlineBg),
+                            text = parseInlineMarkdown(block.text + cursorSuffix, primaryColor, codeInlineBg),
                             style = style,
                             color = MaterialTheme.colorScheme.onBackground,
                             modifier = Modifier.padding(top = if (block.level <= 2) 6.dp else 2.dp)
@@ -268,7 +278,7 @@ fun OnyxMarkdownContent(
 
                     is MarkdownBlock.Paragraph -> {
                         Text(
-                            text = parseInlineMarkdown(block.text, primaryColor, codeInlineBg),
+                            text = parseInlineMarkdown(block.text + cursorSuffix, primaryColor, codeInlineBg),
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onBackground
                         )
@@ -276,7 +286,8 @@ fun OnyxMarkdownContent(
 
                     is MarkdownBlock.BulletList -> {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            block.items.forEach { item ->
+                            block.items.forEachIndexed { itemIdx, item ->
+                                val itemSuffix = if (isLastBlock && itemIdx == block.items.lastIndex) cursorSuffix else ""
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -288,7 +299,7 @@ fun OnyxMarkdownContent(
                                         fontWeight = FontWeight.Bold
                                     )
                                     Text(
-                                        text = parseInlineMarkdown(item, primaryColor, codeInlineBg),
+                                        text = parseInlineMarkdown(item + itemSuffix, primaryColor, codeInlineBg),
                                         style = MaterialTheme.typography.bodyLarge,
                                         color = MaterialTheme.colorScheme.onBackground,
                                         modifier = Modifier.weight(1f)
@@ -300,7 +311,8 @@ fun OnyxMarkdownContent(
 
                     is MarkdownBlock.OrderedList -> {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            block.items.forEach { (num, item) ->
+                            block.items.forEachIndexed { itemIdx, (num, item) ->
+                                val itemSuffix = if (isLastBlock && itemIdx == block.items.lastIndex) cursorSuffix else ""
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -315,7 +327,7 @@ fun OnyxMarkdownContent(
                                         modifier = Modifier.padding(top = 2.dp)
                                     )
                                     Text(
-                                        text = parseInlineMarkdown(item, primaryColor, codeInlineBg),
+                                        text = parseInlineMarkdown(item + itemSuffix, primaryColor, codeInlineBg),
                                         style = MaterialTheme.typography.bodyLarge,
                                         color = MaterialTheme.colorScheme.onBackground,
                                         modifier = Modifier.weight(1f)
@@ -329,7 +341,8 @@ fun OnyxMarkdownContent(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
+                                .height(IntrinsicSize.Min)
+                                .clip(RoundedCornerShape(12.dp))
                                 .background(MaterialTheme.colorScheme.surfaceContainerLow)
                                 .padding(horizontal = 12.dp, vertical = 10.dp),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -337,12 +350,12 @@ fun OnyxMarkdownContent(
                             Box(
                                 modifier = Modifier
                                     .width(3.dp)
-                                    .height(22.dp)
+                                    .fillMaxHeight()
                                     .clip(RoundedCornerShape(2.dp))
                                     .background(primaryColor)
                             )
                             Text(
-                                text = parseInlineMarkdown(block.text, primaryColor, codeInlineBg),
+                                text = parseInlineMarkdown(block.text + cursorSuffix, primaryColor, codeInlineBg),
                                 style = MaterialTheme.typography.bodyMedium.copy(fontStyle = FontStyle.Italic),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.weight(1f)
@@ -354,6 +367,8 @@ fun OnyxMarkdownContent(
                         OnyxMarkdownTable(
                             headers = block.headers,
                             rows = block.rows,
+                            primaryColor = primaryColor,
+                            codeInlineBg = codeInlineBg,
                             onyxColors = onyxColors
                         )
                     }
@@ -384,6 +399,8 @@ fun OnyxMarkdownContent(
 private fun OnyxMarkdownTable(
     headers: List<String>,
     rows: List<List<String>>,
+    primaryColor: Color,
+    codeInlineBg: Color,
     onyxColors: OnyxExtendedColors
 ) {
     val hScroll = rememberScrollState()
@@ -397,30 +414,30 @@ private fun OnyxMarkdownTable(
             Row(
                 modifier = Modifier
                     .background(onyxColors.codeHeader)
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 headers.forEach { header ->
                     Text(
-                        text = header,
+                        text = parseInlineMarkdown(header, primaryColor, codeInlineBg),
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onBackground,
-                        modifier = Modifier.width(128.dp)
+                        modifier = Modifier.widthIn(min = 108.dp, max = 220.dp)
                     )
                 }
             }
-            rows.forEachIndexed { idx, row ->
+            rows.forEach { row ->
                 HorizontalDivider(color = onyxColors.hairlineSubtle, thickness = 1.dp)
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
                     horizontalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
                     headers.indices.forEach { colIdx ->
                         Text(
-                            text = row.getOrElse(colIdx) { "" },
+                            text = parseInlineMarkdown(row.getOrElse(colIdx) { "" }, primaryColor, codeInlineBg),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.width(128.dp)
+                            modifier = Modifier.widthIn(min = 108.dp, max = 220.dp)
                         )
                     }
                 }
@@ -468,7 +485,7 @@ fun CodeArtifactCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(onyxColors.codeHeader)
-                    .padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                    .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Surface(
@@ -497,10 +514,10 @@ fun CodeArtifactCard(
                 )
 
                 Text(
-                    text = "${codeLines.size}L",
+                    text = if (block.isStreamingOpen) "…" else "${codeLines.size}L",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
-                    modifier = Modifier.padding(end = 4.dp)
+                    modifier = Modifier.padding(end = 2.dp)
                 )
 
                 IconButton(
@@ -510,7 +527,7 @@ fun CodeArtifactCard(
                         copied = true
                     },
                     modifier = Modifier
-                        .size(38.dp)
+                        .size(42.dp)
                         .testTag("copy_code_button")
                 ) {
                     Icon(
@@ -527,7 +544,7 @@ fun CodeArtifactCard(
                         onDownload()
                     },
                     modifier = Modifier
-                        .size(38.dp)
+                        .size(42.dp)
                         .testTag("download_code_button")
                 ) {
                     Icon(
@@ -544,7 +561,7 @@ fun CodeArtifactCard(
                         onSaveAs()
                     },
                     modifier = Modifier
-                        .size(38.dp)
+                        .size(42.dp)
                         .testTag("save_as_code_button")
                 ) {
                     Icon(
@@ -600,7 +617,7 @@ private fun parseInlineMarkdown(
     accentColor: Color,
     codeBg: Color
 ): AnnotatedString {
-    val tokenRegex = Regex("""(`[^`]+`|\*\*[^*]+\*\*|~~[^~]+~~|\*[^*]+\*|\[([^\]]+)\]\(([^)]+)\))""")
+    val tokenRegex = Regex("""(`[^`]+`|\*\*\*[^*]+\*\*\*|\*\*[^*]+\*\*|~~[^~]+~~|\*[^*]+\*|\[([^\]]+)\]\((https?://[^)]+)\))""")
     return buildAnnotatedString {
         var cursor = 0
         for (match in tokenRegex.findAll(text)) {
@@ -621,6 +638,11 @@ private fun parseInlineMarkdown(
                     append(" ${token.substring(1, token.length - 1)} ")
                     pop()
                 }
+                token.startsWith("***") && token.endsWith("***") -> {
+                    pushStyle(SpanStyle(fontWeight = FontWeight.Bold, fontStyle = FontStyle.Italic))
+                    append(token.substring(3, token.length - 3))
+                    pop()
+                }
                 token.startsWith("**") && token.endsWith("**") -> {
                     pushStyle(SpanStyle(fontWeight = FontWeight.Bold))
                     append(token.substring(2, token.length - 2))
@@ -638,15 +660,21 @@ private fun parseInlineMarkdown(
                 }
                 token.startsWith("[") -> {
                     val label = match.groupValues[2]
-                    pushStyle(
-                        SpanStyle(
-                            color = accentColor,
-                            textDecoration = TextDecoration.Underline,
-                            fontWeight = FontWeight.Medium
+                    val url = match.groupValues[3]
+                    withLink(
+                        LinkAnnotation.Url(
+                            url = url,
+                            styles = TextLinkStyles(
+                                style = SpanStyle(
+                                    color = accentColor,
+                                    textDecoration = TextDecoration.Underline,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            )
                         )
-                    )
-                    append(label)
-                    pop()
+                    ) {
+                        append(label)
+                    }
                 }
             }
             cursor = match.range.last + 1

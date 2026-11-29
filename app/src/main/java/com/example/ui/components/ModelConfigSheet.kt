@@ -18,12 +18,12 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -59,7 +59,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.AppCheckMode
 import com.example.BuildConfig
+import com.example.activeAppCheckMode
 import com.example.data.model.ChatSettings
 import com.example.data.model.GeminiModelOption
 import com.example.data.model.MediaResolutionOption
@@ -67,6 +69,7 @@ import com.example.data.model.SystemPersonaPreset
 import com.example.data.model.ThinkingLevelOption
 import com.example.ui.theme.LocalOnyxColors
 import com.example.ui.theme.PlusJakartaSansFamily
+import java.util.Locale
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -121,11 +124,15 @@ fun ModelConfigBottomSheet(
                 .navigationBarsPadding()
                 .padding(bottom = 18.dp)
         ) {
-            // 1. Minimalist Model Selection List (Auto + All Gemini Models)
+            // 1. Model Selection List with Family Accent Dots & Tier Micro-Badges
             GeminiModelOption.entries.forEach { model ->
+                val accent = modelFamilyAccent(model.family, onyxColors)
                 CheckmarkMenuRow(
                     title = model.menuTitle,
                     subtitle = model.menuSubtitle,
+                    accentDotColor = accent,
+                    trailingBadge = if (model.isFreeTier) "FREE" else "PRO",
+                    trailingBadgeColor = if (model.isFreeTier) onyxColors.readyAccent else accent,
                     selected = settings.model == model,
                     onClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -137,7 +144,7 @@ fun ModelConfigBottomSheet(
 
             SheetSectionDivider()
 
-            // 2. Collapsible "Thinking level" Accordion (Expanded by default)
+            // 2. Collapsible "Thinking level" Accordion
             CollapsibleMenuHeader(
                 title = "Thinking level",
                 collapsedSummary = settings.thinkingLevel.displayName,
@@ -156,9 +163,19 @@ fun ModelConfigBottomSheet(
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     ThinkingLevelOption.entries.forEach { level ->
+                        val budgetLabel = when {
+                            level.budgetTokens <= 0 -> "0"
+                            else -> "${level.budgetTokens / 1024}K"
+                        }
                         CheckmarkMenuRow(
                             title = level.displayName,
                             subtitle = level.description,
+                            trailingBadge = budgetLabel,
+                            trailingBadgeColor = if (level == ThinkingLevelOption.OFF) {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            } else {
+                                onyxColors.thinkingAccent
+                            },
                             selected = settings.thinkingLevel == level,
                             onClick = {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -207,7 +224,7 @@ fun ModelConfigBottomSheet(
 
             SheetSectionDivider()
 
-            // 4. Collapsible "Studio controls" Accordion (Temperature, Max Tokens, Persona, Code Gutter)
+            // 4. Collapsible "Studio controls" Accordion
             CollapsibleMenuHeader(
                 title = "Studio controls",
                 collapsedSummary = settings.personaPreset.displayName,
@@ -243,7 +260,7 @@ fun ModelConfigBottomSheet(
                                 color = MaterialTheme.colorScheme.onBackground
                             )
                             Text(
-                                text = String.format("%.2f", settings.temperature),
+                                text = String.format(Locale.US, "%.2f", settings.temperature),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -421,8 +438,13 @@ fun ModelConfigBottomSheet(
                         )
                     }
 
+                    val appCheckLabel = when (activeAppCheckMode) {
+                        AppCheckMode.RECAPTCHA_ENTERPRISE -> "reCAPTCHA"
+                        AppCheckMode.DEBUG_TOKEN -> "Debug"
+                        AppCheckMode.UNINITIALIZED -> "Pending"
+                    }
                     Text(
-                        text = "Onyx v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) • Android 15+ • arm64-v8a",
+                        text = "Onyx v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) • App Check: $appCheckLabel",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
                         modifier = Modifier
@@ -441,25 +463,28 @@ private fun CheckmarkMenuRow(
     subtitle: String,
     selected: Boolean,
     onClick: () -> Unit,
+    accentDotColor: Color? = null,
+    trailingBadge: String? = null,
+    trailingBadgeColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     modifier: Modifier = Modifier
 ) {
+    val onyxColors = LocalOnyxColors.current
     Row(
         modifier = modifier
             .fillMaxWidth()
             .background(
                 if (selected) {
-                    MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.45f)
+                    MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.5f)
                 } else {
                     Color.Transparent
                 }
             )
             .clickable(onClick = onClick)
-            .padding(start = 20.dp, end = 24.dp, top = 14.dp, bottom = 14.dp),
+            .padding(start = 20.dp, end = 22.dp, top = 13.dp, bottom = 13.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Dedicated left checkmark rail matching the clean Google selector alignment
         Box(
-            modifier = Modifier.width(42.dp),
+            modifier = Modifier.width(38.dp),
             contentAlignment = Alignment.CenterStart
         ) {
             if (selected) {
@@ -468,6 +493,14 @@ private fun CheckmarkMenuRow(
                     contentDescription = "Selected",
                     tint = MaterialTheme.colorScheme.onBackground,
                     modifier = Modifier.size(22.dp)
+                )
+            } else if (accentDotColor != null) {
+                Box(
+                    modifier = Modifier
+                        .padding(start = 6.dp)
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(accentDotColor.copy(alpha = 0.78f))
                 )
             }
         }
@@ -479,19 +512,35 @@ private fun CheckmarkMenuRow(
             Text(
                 text = title,
                 fontFamily = PlusJakartaSansFamily,
-                fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
-                fontSize = 18.sp,
-                lineHeight = 24.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                fontSize = 17.sp,
+                lineHeight = 23.sp,
                 color = MaterialTheme.colorScheme.onBackground
             )
             Text(
                 text = subtitle,
                 fontFamily = PlusJakartaSansFamily,
                 fontWeight = FontWeight.Normal,
-                fontSize = 14.sp,
-                lineHeight = 20.sp,
+                fontSize = 13.5.sp,
+                lineHeight = 19.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+        }
+
+        if (!trailingBadge.isNullOrBlank()) {
+            Spacer(modifier = Modifier.width(8.dp))
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = trailingBadgeColor.copy(alpha = 0.12f),
+                border = BorderStroke(1.dp, onyxColors.hairlineSubtle)
+            ) {
+                Text(
+                    text = trailingBadge,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = trailingBadgeColor,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                )
+            }
         }
     }
 }
@@ -521,9 +570,9 @@ private fun CollapsibleMenuHeader(
         Text(
             text = title,
             fontFamily = PlusJakartaSansFamily,
-            fontWeight = FontWeight.Normal,
-            fontSize = 18.sp,
-            lineHeight = 24.sp,
+            fontWeight = FontWeight.Medium,
+            fontSize = 17.sp,
+            lineHeight = 23.sp,
             color = MaterialTheme.colorScheme.onBackground
         )
 
@@ -536,7 +585,7 @@ private fun CollapsibleMenuHeader(
                     text = collapsedSummary,
                     fontFamily = PlusJakartaSansFamily,
                     fontWeight = FontWeight.Normal,
-                    fontSize = 14.sp,
+                    fontSize = 13.5.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }

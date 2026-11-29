@@ -92,6 +92,17 @@ interface ChatDao {
     )
 
     @Query(
+        "UPDATE chat_messages SET modelId = :modelId, thinkingLevel = :thinkingLevel, " +
+            "mediaResolution = :mediaResolution WHERE id = :messageId"
+    )
+    suspend fun updateMessageConfig(
+        messageId: String,
+        modelId: String,
+        thinkingLevel: String,
+        mediaResolution: String
+    )
+
+    @Query(
         "UPDATE chat_threads SET isGenerating = :isGenerating, updatedAt = :updatedAt, " +
             "lastPreview = CASE WHEN :preview IS NOT NULL THEN :preview ELSE lastPreview END " +
             "WHERE id = :threadId"

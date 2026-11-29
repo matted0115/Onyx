@@ -55,14 +55,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.model.ChatSettings
-import com.example.data.model.GeminiModelOption
 import com.example.ui.theme.LocalOnyxColors
 import com.example.ui.theme.PlusJakartaSansFamily
 
 @Composable
 fun EmptyChatCanvas(
     settings: ChatSettings,
-    onSelectModel: (GeminiModelOption) -> Unit,
     onStarterSelected: (String) -> Unit,
     onOpenModelConfig: () -> Unit,
     modifier: Modifier = Modifier
@@ -73,8 +71,8 @@ fun EmptyChatCanvas(
 
     val haloTransition = rememberInfiniteTransition(label = "emblem_halo")
     val haloAlpha by haloTransition.animateFloat(
-        initialValue = 0.08f,
-        targetValue = 0.22f,
+        initialValue = 0.09f,
+        targetValue = 0.24f,
         animationSpec = infiniteRepeatable(
             animation = tween(2800),
             repeatMode = RepeatMode.Reverse
@@ -96,10 +94,10 @@ fun EmptyChatCanvas(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
-            // Subtle Obsidian Crystal Emblem on true #000000
+            // Obsidian Crystal Emblem with subtle model-colored OLED halo
             Box(
                 modifier = Modifier
-                    .size(128.dp)
+                    .size(132.dp)
                     .drawBehind {
                         drawCircle(
                             brush = Brush.radialGradient(
@@ -108,7 +106,7 @@ fun EmptyChatCanvas(
                                     Color.Transparent
                                 )
                             ),
-                            radius = size.minDimension * 0.56f
+                            radius = size.minDimension * 0.58f
                         )
                     },
                 contentAlignment = Alignment.Center
@@ -118,12 +116,12 @@ fun EmptyChatCanvas(
                     contentDescription = stringResource(R.string.cd_onyx_emblem),
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
-                        .size(102.dp)
+                        .size(100.dp)
                         .clip(RoundedCornerShape(26.dp))
                 )
                 Box(
                     modifier = Modifier
-                        .size(106.dp)
+                        .size(104.dp)
                         .background(
                             Brush.radialGradient(
                                 colors = listOf(
@@ -147,20 +145,20 @@ fun EmptyChatCanvas(
                     textAlign = TextAlign.Center
                 )
                 Text(
-                    text = "${settings.model.menuTitle} · ${settings.model.menuSubtitle}",
+                    text = "${settings.model.displayName} · ${settings.model.menuTitle}",
                     fontFamily = PlusJakartaSansFamily,
                     fontWeight = FontWeight.Normal,
-                    fontSize = 14.5.sp,
+                    fontSize = 14.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
                 )
             }
 
-            // Single sleek clickable Mode & Thinking selector pill (opens clean Google-style sheet)
+            // Sleek clickable Studio & Model configuration pill
             Surface(
                 shape = RoundedCornerShape(999.dp),
                 color = MaterialTheme.colorScheme.surfaceContainer,
-                border = BorderStroke(1.dp, onyxColors.hairlineSubtle),
+                border = BorderStroke(1.dp, onyxColors.hairlineStrong.copy(alpha = 0.7f)),
                 modifier = Modifier
                     .clip(RoundedCornerShape(999.dp))
                     .clickable {
@@ -181,15 +179,15 @@ fun EmptyChatCanvas(
                             .background(activeAccent)
                     )
                     Text(
-                        text = "Thinking: ${settings.thinkingLevel.displayName}  ·  ${settings.mediaResolution.shortLabel}",
+                        text = "Thinking: ${settings.thinkingLevel.displayName}  ·  Vision: ${settings.mediaResolution.shortLabel}",
                         fontFamily = PlusJakartaSansFamily,
                         fontWeight = FontWeight.Medium,
-                        fontSize = 13.sp,
+                        fontSize = 12.5.sp,
                         color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.9f)
                     )
                     Icon(
                         imageVector = Icons.Rounded.KeyboardArrowDown,
-                        contentDescription = "Change model or thinking level",
+                        contentDescription = "Change model or studio controls",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(18.dp)
                     )
@@ -209,6 +207,7 @@ fun EmptyChatCanvas(
                 ) {
                     StarterCard(
                         icon = Icons.Outlined.Code,
+                        accent = onyxColors.hydrogenAccent,
                         title = "Write code",
                         subtitle = "Kotlin rate limiter + tests",
                         prompt = "Write a clean Kotlin Coroutines rate limiter class with token bucket logic and unit tests.",
@@ -220,6 +219,7 @@ fun EmptyChatCanvas(
                     )
                     StarterCard(
                         icon = Icons.Outlined.Psychology,
+                        accent = onyxColors.neonAccent,
                         title = "Deep analysis",
                         subtitle = "Android 15 sync architecture",
                         prompt = "Design a fault-tolerant offline-first sync architecture for an Android 15 app and explain every trade-off.",
@@ -236,6 +236,7 @@ fun EmptyChatCanvas(
                 ) {
                     StarterCard(
                         icon = Icons.Outlined.Visibility,
+                        accent = onyxColors.readyAccent,
                         title = "Multi-file build",
                         subtitle = "Downloadable web dashboard",
                         prompt = "Generate a complete responsive HTML, CSS, and TypeScript dashboard component split into downloadable files.",
@@ -247,6 +248,7 @@ fun EmptyChatCanvas(
                     )
                     StarterCard(
                         icon = Icons.Outlined.GraphicEq,
+                        accent = onyxColors.thinkingAccent,
                         title = "Multimodal",
                         subtitle = "Audio, video & vision workflow",
                         prompt = "How can I use your multimodal capabilities to transcribe voice notes, inspect video clips, and extract structured action items?",
@@ -265,6 +267,7 @@ fun EmptyChatCanvas(
 @Composable
 private fun StarterCard(
     icon: ImageVector,
+    accent: Color,
     title: String,
     subtitle: String,
     prompt: String,
@@ -281,15 +284,23 @@ private fun StarterCard(
             .clickable { onClick(prompt) }
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.padding(15.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.88f),
-                modifier = Modifier.size(20.dp)
-            )
+            Surface(
+                shape = RoundedCornerShape(11.dp),
+                color = accent.copy(alpha = 0.12f),
+                modifier = Modifier.size(34.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = accent,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = title,

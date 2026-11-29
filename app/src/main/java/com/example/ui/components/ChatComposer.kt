@@ -27,6 +27,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Close
@@ -40,8 +41,8 @@ import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Videocam
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -71,6 +72,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -108,7 +110,6 @@ fun ChatComposer(
     onToggleAudioPlayback: (AttachmentItem) -> Unit,
     onCycleThinking: () -> Unit,
     onCycleMediaResolution: () -> Unit,
-    onOpenModelConfig: () -> Unit,
     onSend: () -> Unit,
     onStopGeneration: () -> Unit,
     modifier: Modifier = Modifier
@@ -116,7 +117,7 @@ fun ChatComposer(
     val onyxColors = LocalOnyxColors.current
     val haptics = LocalHapticFeedback.current
     val canSend = text.isNotBlank() || attachments.isNotEmpty()
-    val modelAccent = modelFamilyAccent(settings.model.family, onyxColors)
+    val isThinkingOn = settings.thinkingLevel != ThinkingLevelOption.OFF
     var isFocused by remember { mutableStateOf(false) }
 
     val capsuleBorderColor by animateColorAsState(
@@ -229,6 +230,9 @@ fun ChatComposer(
                                 color = MaterialTheme.colorScheme.onBackground
                             ),
                             cursorBrush = SolidColor(MaterialTheme.colorScheme.onBackground),
+                            keyboardOptions = KeyboardOptions(
+                                capitalization = KeyboardCapitalization.Sentences
+                            ),
                             maxLines = 6,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -265,7 +269,7 @@ fun ChatComposer(
                                         onOpenAttachSheet()
                                     },
                                     modifier = Modifier
-                                        .size(40.dp)
+                                        .size(44.dp)
                                         .testTag("attach_media_button")
                                 ) {
                                     Icon(
@@ -282,7 +286,7 @@ fun ChatComposer(
                                         onStartRecording()
                                     },
                                     modifier = Modifier
-                                        .size(40.dp)
+                                        .size(44.dp)
                                         .testTag("record_audio_button")
                                 ) {
                                     Icon(
@@ -293,48 +297,56 @@ fun ChatComposer(
                                     )
                                 }
 
-                                // Thumb-zone Model & Thinking selector chip (opens clean Google-style sheet)
+                                // One-tap Thinking Level quick-cycle pill (distinct from Top Bar model selector)
                                 Surface(
                                     shape = RoundedCornerShape(999.dp),
-                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    border = BorderStroke(1.dp, onyxColors.hairlineSubtle),
+                                    color = if (isThinkingOn) {
+                                        onyxColors.thinkingContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerHigh
+                                    },
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (isThinkingOn) {
+                                            onyxColors.thinkingAccent.copy(alpha = 0.45f)
+                                        } else {
+                                            onyxColors.hairlineSubtle
+                                        }
+                                    ),
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(999.dp))
                                         .clickable {
                                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            onOpenModelConfig()
+                                            onCycleThinking()
                                         }
-                                        .testTag("composer_model_thinking_chip")
+                                        .testTag("quick_cycle_thinking_chip")
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(start = 10.dp, end = 7.dp, top = 6.dp, bottom = 6.dp),
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                                     ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(6.dp)
-                                                .clip(CircleShape)
-                                                .background(modelAccent)
+                                        Icon(
+                                            imageVector = Icons.Outlined.Psychology,
+                                            contentDescription = "Cycle thinking level",
+                                            tint = if (isThinkingOn) {
+                                                onyxColors.thinkingAccent
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            modifier = Modifier.size(15.dp)
                                         )
                                         Text(
-                                            text = if (settings.thinkingLevel != ThinkingLevelOption.OFF) {
-                                                "${settings.model.shortName} · ${settings.thinkingLevel.displayName}"
-                                            } else {
-                                                settings.model.shortName
-                                            },
+                                            text = settings.thinkingLevel.displayName,
                                             fontFamily = PlusJakartaSansFamily,
                                             fontWeight = FontWeight.Medium,
                                             fontSize = 12.5.sp,
-                                            color = MaterialTheme.colorScheme.onBackground,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Icon(
-                                            imageVector = Icons.Rounded.KeyboardArrowDown,
-                                            contentDescription = "Select model and thinking level",
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(16.dp)
+                                            color = if (isThinkingOn) {
+                                                onyxColors.thinkingAccent
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            maxLines = 1
                                         )
                                     }
                                 }
@@ -356,7 +368,7 @@ fun ChatComposer(
                                         text = settings.mediaResolution.shortLabel,
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp)
                                     )
                                 }
                             }
@@ -380,7 +392,7 @@ fun ChatComposer(
                                         color = MaterialTheme.colorScheme.errorContainer,
                                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.error),
                                         modifier = Modifier
-                                            .size(42.dp)
+                                            .size(44.dp)
                                             .scale(sendOrbScale)
                                             .clip(CircleShape)
                                             .clickable {
@@ -407,7 +419,7 @@ fun ChatComposer(
                                             MaterialTheme.colorScheme.surfaceContainerHigh
                                         },
                                         modifier = Modifier
-                                            .size(42.dp)
+                                            .size(44.dp)
                                             .scale(sendOrbScale)
                                             .clip(CircleShape)
                                             .clickable(enabled = canSend) {
@@ -456,7 +468,7 @@ private fun VoiceRecordingBar(
         IconButton(
             onClick = onCancel,
             modifier = Modifier
-                .size(40.dp)
+                .size(44.dp)
                 .testTag("cancel_recording_button")
         ) {
             Icon(
@@ -502,7 +514,7 @@ private fun VoiceRecordingBar(
             shape = CircleShape,
             color = MaterialTheme.colorScheme.onBackground,
             modifier = Modifier
-                .size(42.dp)
+                .size(44.dp)
                 .clip(CircleShape)
                 .clickable(onClick = onConfirm)
                 .testTag("stop_recording_button")
@@ -590,7 +602,7 @@ private fun PendingAttachmentChip(
                     Row(
                         modifier = Modifier
                             .clickable(onClick = onToggleAudio)
-                            .padding(start = 6.dp, end = 24.dp, top = 8.dp, bottom = 8.dp),
+                            .padding(start = 6.dp, end = 26.dp, top = 8.dp, bottom = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
@@ -632,7 +644,7 @@ private fun PendingAttachmentChip(
 
                 AttachmentType.CODE, AttachmentType.DOCUMENT -> {
                     Row(
-                        modifier = Modifier.padding(start = 8.dp, end = 26.dp, top = 8.dp, bottom = 8.dp),
+                        modifier = Modifier.padding(start = 8.dp, end = 28.dp, top = 8.dp, bottom = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
@@ -667,11 +679,11 @@ private fun PendingAttachmentChip(
 
             Surface(
                 shape = CircleShape,
-                color = MaterialTheme.colorScheme.background.copy(alpha = 0.85f),
+                color = MaterialTheme.colorScheme.background.copy(alpha = 0.88f),
                 border = BorderStroke(1.dp, onyxColors.hairlineStrong),
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .size(22.dp)
+                    .size(26.dp)
                     .clip(CircleShape)
                     .clickable(onClick = onRemove)
             ) {
@@ -680,7 +692,7 @@ private fun PendingAttachmentChip(
                         imageVector = Icons.Filled.Close,
                         contentDescription = stringResource(R.string.cd_remove_attachment),
                         tint = MaterialTheme.colorScheme.onBackground,
-                        modifier = Modifier.size(13.dp)
+                        modifier = Modifier.size(14.dp)
                     )
                 }
             }

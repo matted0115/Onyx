@@ -213,6 +213,19 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
+    fun retryWithModel(messageId: String, fallbackModel: GeminiModelOption) {
+        val updatedSettings = settings.value.copy(model = fallbackModel)
+        viewModelScope.launch {
+            settingsRepository.updateModel(fallbackModel)
+        }
+        coordinator.regenerateLastResponse(
+            threadId = _currentThreadId.value,
+            targetAssistantMessageId = messageId,
+            settings = updatedSettings
+        )
+        emitToast("Switched to ${fallbackModel.displayName}")
+    }
+
     fun importUris(uris: List<Uri>, hintedType: AttachmentType? = null) {
         if (uris.isEmpty()) return
         viewModelScope.launch {
@@ -233,7 +246,17 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun removePendingAttachment(attachmentId: String) {
+        val removed = _pendingAttachments.value.firstOrNull { it.id == attachmentId }
         _pendingAttachments.update { list -> list.filterNot { it.id == attachmentId } }
+        if (removed != null) {
+            if (audioPlaybackState.value.activeId == removed.id) {
+                audioPlayback.stop()
+            }
+            viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { java.io.File(removed.localFilePath).delete() }
+                removed.thumbnailPath?.let { thumb -> runCatching { java.io.File(thumb).delete() } }
+            }
+        }
     }
 
     fun startVoiceRecording() {
@@ -348,9 +371,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun deleteThread(threadId: String) {
-        coordinator.cancelGeneration(threadId)
         viewModelScope.launch {
-            coordinator.chatDao.deleteThread(threadId)
+            coordinator.deleteThreadAndAttachments(threadId)
             if (_currentThreadId.value == threadId) {
                 startNewChat()
             }

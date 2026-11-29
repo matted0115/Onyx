@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -27,6 +26,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.DeleteOutline
@@ -89,6 +89,7 @@ fun ThreadDrawerContent(
     var searchQuery by remember { mutableStateOf("") }
     var renameTarget by remember { mutableStateOf<ChatThreadEntity?>(null) }
     var renameInput by remember { mutableStateOf("") }
+    var deleteTarget by remember { mutableStateOf<ChatThreadEntity?>(null) }
 
     val filteredThreads = remember(threads, searchQuery) {
         if (searchQuery.isBlank()) threads
@@ -99,6 +100,9 @@ fun ThreadDrawerContent(
             }
         }
     }
+
+    val pinnedThreads = remember(filteredThreads) { filteredThreads.filter { it.isPinned } }
+    val recentThreads = remember(filteredThreads) { filteredThreads.filterNot { it.isPinned } }
 
     val pulseTransition = rememberInfiniteTransition(label = "drawer_pulse")
     val pulseAlpha by pulseTransition.animateFloat(
@@ -194,7 +198,7 @@ fun ThreadDrawerContent(
             }
         }
 
-        // Search input
+        // Search input with clear button
         OutlinedTextField(
             value = searchQuery,
             onValueChange = { searchQuery = it },
@@ -213,6 +217,20 @@ fun ThreadDrawerContent(
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(18.dp)
                 )
+            },
+            trailingIcon = if (searchQuery.isNotEmpty()) {
+                {
+                    IconButton(onClick = { searchQuery = "" }) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = "Clear search",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            } else {
+                null
             },
             shape = RoundedCornerShape(999.dp),
             colors = OutlinedTextFieldDefaults.colors(
@@ -256,157 +274,57 @@ fun ThreadDrawerContent(
                 contentPadding = PaddingValues(vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                items(filteredThreads, key = { it.id }) { thread ->
-                    val isSelected = thread.id == currentThreadId
-                    val isRunning = thread.id in activeGeneratingIds || thread.isGenerating
-                    val modelOption = GeminiModelOption.fromModelId(thread.modelId)
-                    val modelAccent = modelFamilyAccent(modelOption.family, onyxColors)
-                    var menuOpen by remember(thread.id) { mutableStateOf(false) }
+                if (pinnedThreads.isNotEmpty()) {
+                    item(key = "header_pinned") {
+                        Text(
+                            text = "PINNED",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                            modifier = Modifier.padding(start = 6.dp, top = 2.dp, bottom = 2.dp)
+                        )
+                    }
+                    items(pinnedThreads, key = { it.id }) { thread ->
+                        ThreadDrawerCard(
+                            thread = thread,
+                            isSelected = thread.id == currentThreadId,
+                            isRunning = thread.id in activeGeneratingIds || thread.isGenerating,
+                            pulseAlpha = pulseAlpha,
+                            onSelect = { onSelectThread(thread.id) },
+                            onPin = { onPinThread(thread) },
+                            onRequestRename = {
+                                renameTarget = thread
+                                renameInput = thread.title
+                            },
+                            onRequestDelete = { deleteTarget = thread }
+                        )
+                    }
+                }
 
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = if (isSelected) {
-                            MaterialTheme.colorScheme.surfaceContainerHigh
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainerLow
-                        },
-                        border = BorderStroke(
-                            1.dp,
-                            if (isSelected) onyxColors.hairlineStrong
-                            else onyxColors.hairlineSubtle.copy(alpha = 0.35f)
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .clickable { onSelectThread(thread.id) }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(3.dp)
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    if (isRunning) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(7.dp)
-                                                .alpha(pulseAlpha)
-                                                .clip(CircleShape)
-                                                .background(modelAccent)
-                                        )
-                                    } else if (thread.isPinned) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.PushPin,
-                                            contentDescription = "Pinned",
-                                            tint = modelAccent,
-                                            modifier = Modifier.size(13.dp)
-                                        )
-                                    } else {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(6.dp)
-                                                .clip(CircleShape)
-                                                .background(modelAccent.copy(alpha = 0.7f))
-                                        )
-                                    }
-                                    Text(
-                                        text = thread.title,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = MaterialTheme.colorScheme.onBackground,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    Text(
-                                        text = formatRelativeTime(thread.updatedAt),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
-                                    )
-                                }
-
-                                Text(
-                                    text = if (isRunning) {
-                                        "Generating in background…"
-                                    } else {
-                                        "${modelOption.shortName} • ${thread.lastPreview.ifBlank { "Empty thread" }}"
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (isRunning) {
-                                        modelAccent
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-
-                            Box {
-                                IconButton(
-                                    onClick = { menuOpen = true },
-                                    modifier = Modifier.size(36.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.MoreVert,
-                                        contentDescription = "Thread actions",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                                DropdownMenu(
-                                    expanded = menuOpen,
-                                    onDismissRequest = { menuOpen = false },
-                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
-                                ) {
-                                    DropdownMenuItem(
-                                        text = { Text(if (thread.isPinned) "Unpin" else "Pin") },
-                                        leadingIcon = {
-                                            Icon(Icons.Outlined.PushPin, contentDescription = null)
-                                        },
-                                        onClick = {
-                                            menuOpen = false
-                                            onPinThread(thread)
-                                        }
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("Rename") },
-                                        leadingIcon = {
-                                            Icon(Icons.Outlined.Edit, contentDescription = null)
-                                        },
-                                        onClick = {
-                                            menuOpen = false
-                                            renameTarget = thread
-                                            renameInput = thread.title
-                                        }
-                                    )
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                text = "Delete",
-                                                color = MaterialTheme.colorScheme.error
-                                            )
-                                        },
-                                        leadingIcon = {
-                                            Icon(
-                                                Icons.Outlined.DeleteOutline,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.error
-                                            )
-                                        },
-                                        onClick = {
-                                            menuOpen = false
-                                            onDeleteThread(thread.id)
-                                        }
-                                    )
-                                }
-                            }
+                if (recentThreads.isNotEmpty()) {
+                    if (pinnedThreads.isNotEmpty()) {
+                        item(key = "header_recent") {
+                            Text(
+                                text = "RECENT",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                                modifier = Modifier.padding(start = 6.dp, top = 8.dp, bottom = 2.dp)
+                            )
                         }
+                    }
+                    items(recentThreads, key = { it.id }) { thread ->
+                        ThreadDrawerCard(
+                            thread = thread,
+                            isSelected = thread.id == currentThreadId,
+                            isRunning = thread.id in activeGeneratingIds || thread.isGenerating,
+                            pulseAlpha = pulseAlpha,
+                            onSelect = { onSelectThread(thread.id) },
+                            onPin = { onPinThread(thread) },
+                            onRequestRename = {
+                                renameTarget = thread
+                                renameInput = thread.title
+                            },
+                            onRequestDelete = { deleteTarget = thread }
+                        )
                     }
                 }
             }
@@ -464,5 +382,200 @@ fun ThreadDrawerContent(
                 }
             }
         )
+    }
+
+    deleteTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            title = { Text("Delete Conversation?") },
+            text = {
+                Text(
+                    text = "“${target.title}” and its local attachments will be permanently removed.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onDeleteThread(target.id)
+                        deleteTarget = null
+                    }
+                ) {
+                    Text(
+                        text = "Delete",
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteTarget = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun ThreadDrawerCard(
+    thread: ChatThreadEntity,
+    isSelected: Boolean,
+    isRunning: Boolean,
+    pulseAlpha: Float,
+    onSelect: () -> Unit,
+    onPin: () -> Unit,
+    onRequestRename: () -> Unit,
+    onRequestDelete: () -> Unit
+) {
+    val onyxColors = LocalOnyxColors.current
+    val modelOption = remember(thread.modelId) { GeminiModelOption.fromModelId(thread.modelId) }
+    val modelAccent = modelFamilyAccent(modelOption.family, onyxColors)
+    var menuOpen by remember(thread.id) { mutableStateOf(false) }
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = if (isSelected) {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerLow
+        },
+        border = BorderStroke(
+            1.dp,
+            if (isSelected) onyxColors.hairlineStrong
+            else onyxColors.hairlineSubtle.copy(alpha = 0.35f)
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onSelect)
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 12.dp, end = 2.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (isRunning) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .alpha(pulseAlpha)
+                                .clip(CircleShape)
+                                .background(modelAccent)
+                        )
+                    } else if (thread.isPinned) {
+                        Icon(
+                            imageVector = Icons.Outlined.PushPin,
+                            contentDescription = "Pinned",
+                            tint = modelAccent,
+                            modifier = Modifier.size(13.dp)
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(modelAccent.copy(alpha = 0.7f))
+                        )
+                    }
+                    Text(
+                        text = thread.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = formatRelativeTime(thread.updatedAt),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+                    )
+                }
+
+                Text(
+                    text = if (isRunning) {
+                        "Generating in background…"
+                    } else {
+                        "${modelOption.shortName} • ${thread.lastPreview.ifBlank { "Empty thread" }}"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (isRunning) {
+                        modelAccent
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Box {
+                IconButton(
+                    onClick = { menuOpen = true },
+                    modifier = Modifier.size(44.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.MoreVert,
+                        contentDescription = "Thread actions",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                DropdownMenu(
+                    expanded = menuOpen,
+                    onDismissRequest = { menuOpen = false },
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                ) {
+                    DropdownMenuItem(
+                        text = { Text(if (thread.isPinned) "Unpin" else "Pin") },
+                        leadingIcon = {
+                            Icon(Icons.Outlined.PushPin, contentDescription = null)
+                        },
+                        onClick = {
+                            menuOpen = false
+                            onPin()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Rename") },
+                        leadingIcon = {
+                            Icon(Icons.Outlined.Edit, contentDescription = null)
+                        },
+                        onClick = {
+                            menuOpen = false
+                            onRequestRename()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = "Delete",
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                Icons.Outlined.DeleteOutline,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error
+                            )
+                        },
+                        onClick = {
+                            menuOpen = false
+                            onRequestDelete()
+                        }
+                    )
+                }
+            }
+        }
     }
 }

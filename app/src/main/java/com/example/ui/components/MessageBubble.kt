@@ -7,6 +7,10 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -15,8 +19,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -28,6 +33,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.ContentCopy
@@ -35,8 +41,6 @@ import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ErrorOutline
-import androidx.compose.material.icons.outlined.ExpandLess
-import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Share
@@ -50,6 +54,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -86,10 +91,12 @@ import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalOnyxColors
 import kotlinx.coroutines.delay
 import java.io.File
+import java.util.Locale
 
 @Composable
 fun MessageItemRow(
     message: ChatMessageEntity,
+    liveStreamStartedAtMs: Long?,
     showLineNumbers: Boolean,
     audioPlaybackState: AudioPlaybackUiState,
     onOpenImage: (String) -> Unit,
@@ -99,7 +106,8 @@ fun MessageItemRow(
     onDownloadAllCode: (String) -> Unit,
     onShareResponse: (String) -> Unit,
     onReusePrompt: (String) -> Unit,
-    onRegenerate: (String) -> Unit
+    onRegenerate: (String) -> Unit,
+    onRetryWithFallbackModel: (String, GeminiModelOption) -> Unit
 ) {
     if (message.role == "user") {
         UserMessageBubble(
@@ -112,12 +120,14 @@ fun MessageItemRow(
     } else {
         AssistantMessageBlock(
             message = message,
+            liveStreamStartedAtMs = liveStreamStartedAtMs,
             showLineNumbers = showLineNumbers,
             onDownloadCode = onDownloadCode,
             onSaveCodeAs = onSaveCodeAs,
             onDownloadAllCode = onDownloadAllCode,
             onShareResponse = onShareResponse,
-            onRegenerate = { onRegenerate(message.id) }
+            onRegenerate = { onRegenerate(message.id) },
+            onRetryWithFallbackModel = { fallback -> onRetryWithFallbackModel(message.id, fallback) }
         )
     }
 }
@@ -160,7 +170,7 @@ private fun UserMessageBubble(
                                 contentDescription = att.displayName,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier
-                                    .size(if (attachments.size == 1) 180.dp else 112.dp)
+                                    .size(if (attachments.size == 1) 188.dp else 114.dp)
                                     .clip(RoundedCornerShape(18.dp))
                                     .clickable { onOpenImage(att.localFilePath) }
                             )
@@ -315,25 +325,19 @@ private fun UserMessageBubble(
         }
 
         if (message.content.isNotBlank()) {
+            val bubbleShape = RoundedCornerShape(
+                topStart = 22.dp,
+                topEnd = 22.dp,
+                bottomStart = 22.dp,
+                bottomEnd = 6.dp
+            )
             Surface(
-                shape = RoundedCornerShape(
-                    topStart = 22.dp,
-                    topEnd = 22.dp,
-                    bottomStart = 22.dp,
-                    bottomEnd = 6.dp
-                ),
+                shape = bubbleShape,
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 border = BorderStroke(1.dp, onyxColors.hairlineStrong),
                 modifier = Modifier
-                    .widthIn(max = 324.dp)
-                    .clip(
-                        RoundedCornerShape(
-                            topStart = 22.dp,
-                            topEnd = 22.dp,
-                            bottomStart = 22.dp,
-                            bottomEnd = 6.dp
-                        )
-                    )
+                    .widthIn(max = 328.dp)
+                    .clip(bubbleShape)
                     .clickable { showPromptActions = !showPromptActions }
             ) {
                 Text(
@@ -344,7 +348,11 @@ private fun UserMessageBubble(
                 )
             }
 
-            AnimatedVisibility(visible = showPromptActions) {
+            AnimatedVisibility(
+                visible = showPromptActions,
+                enter = expandVertically(tween(160)) + fadeIn(tween(160)),
+                exit = shrinkVertically(tween(140)) + fadeOut(tween(120))
+            ) {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -375,15 +383,18 @@ private fun UserMessageBubble(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AssistantMessageBlock(
     message: ChatMessageEntity,
+    liveStreamStartedAtMs: Long?,
     showLineNumbers: Boolean,
     onDownloadCode: (MarkdownBlock.CodeBlock) -> Unit,
     onSaveCodeAs: (MarkdownBlock.CodeBlock) -> Unit,
     onDownloadAllCode: (String) -> Unit,
     onShareResponse: (String) -> Unit,
-    onRegenerate: () -> Unit
+    onRegenerate: () -> Unit,
+    onRetryWithFallbackModel: (GeminiModelOption) -> Unit
 ) {
     val onyxColors = LocalOnyxColors.current
     val clipboard = LocalClipboardManager.current
@@ -397,6 +408,22 @@ private fun AssistantMessageBlock(
     }
     val codeBlocks = remember(message.content) { extractCodeBlocks(message.content) }
 
+    // Live elapsed timer ticker while waiting for first token or actively streaming
+    var liveElapsedMs by remember(message.id, isGenerating) {
+        mutableLongStateOf(message.durationMs)
+    }
+    LaunchedEffect(isGenerating, liveStreamStartedAtMs) {
+        if (isGenerating && liveStreamStartedAtMs != null) {
+            while (true) {
+                liveElapsedMs = (System.currentTimeMillis() - liveStreamStartedAtMs).coerceAtLeast(0L)
+                delay(100L)
+            }
+        } else {
+            liveElapsedMs = message.durationMs
+        }
+    }
+    val displayDurationMs = if (isGenerating) liveElapsedMs else message.durationMs
+
     var copiedFull by remember { mutableStateOf(false) }
     LaunchedEffect(copiedFull) {
         if (copiedFull) {
@@ -409,7 +436,6 @@ private fun AssistantMessageBlock(
     var thoughtsExpanded by remember(message.id) {
         mutableStateOf(isGenerating && message.content.isBlank())
     }
-    // Auto-collapse thoughts cleanly once the actual answer begins streaming unless user manually opened it
     LaunchedEffect(message.content.isNotBlank(), isGenerating) {
         if (!userToggledThoughts && message.content.isNotBlank()) {
             thoughtsExpanded = false
@@ -462,15 +488,15 @@ private fun AssistantMessageBlock(
                     color = onyxColors.thinkingAccent
                 )
             }
-            if (message.durationMs > 0L) {
-                val secs = String.format("%.1fs", message.durationMs / 1000.0)
+            if (displayDurationMs > 0L || isGenerating) {
+                val secs = String.format(Locale.US, "%.1fs", displayDurationMs / 1000.0)
                 val wordCount = remember(message.content) {
                     if (message.content.isBlank()) 0
                     else message.content.trim().split(Regex("\\s+")).size
                 }
                 Text(
                     text = when {
-                        isGenerating -> "· $secs…"
+                        isGenerating -> "· $secs"
                         wordCount > 0 -> "· $secs · ${wordCount}w"
                         else -> "· $secs"
                     },
@@ -504,7 +530,7 @@ private fun AssistantMessageBlock(
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                 border = BorderStroke(
                     1.dp,
-                    if (isActivelyThinking) onyxColors.hairlineStrong
+                    if (isActivelyThinking) onyxColors.thinkingAccent.copy(alpha = 0.45f)
                     else onyxColors.hairlineSubtle
                 ),
                 modifier = Modifier
@@ -515,66 +541,89 @@ private fun AssistantMessageBlock(
                         thoughtsExpanded = !thoughtsExpanded
                     }
             ) {
-                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Min)
+                ) {
+                    if (isActivelyThinking || thoughtsExpanded) {
+                        Box(
+                            modifier = Modifier
+                                .width(3.dp)
+                                .fillMaxHeight()
+                                .alpha(if (isActivelyThinking) pulseAlpha else 0.7f)
+                                .background(onyxColors.thinkingAccent)
+                        )
+                    }
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 14.dp, vertical = 11.dp)
                     ) {
                         Row(
+                            modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Psychology,
-                                contentDescription = null,
-                                tint = if (isActivelyThinking) {
-                                    MaterialTheme.colorScheme.onBackground
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                                modifier = Modifier
-                                    .size(16.dp)
-                                    .alpha(if (isActivelyThinking) pulseAlpha else 1f)
-                            )
-                            Text(
-                                text = when {
-                                    isActivelyThinking && message.thoughtProcess.isBlank() ->
-                                        "Thinking…"
-                                    isActivelyThinking ->
-                                        "Show thinking…"
-                                    else ->
-                                        "Thought process"
-                                },
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (isActivelyThinking) {
-                                    MaterialTheme.colorScheme.onBackground
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                }
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Psychology,
+                                    contentDescription = null,
+                                    tint = if (isActivelyThinking) {
+                                        onyxColors.thinkingAccent
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier
+                                        .size(16.dp)
+                                        .alpha(if (isActivelyThinking) pulseAlpha else 1f)
+                                )
+                                Text(
+                                    text = when {
+                                        isActivelyThinking && message.thoughtProcess.isBlank() ->
+                                            if (thinkingOption == ThinkingLevelOption.OFF) "Generating…" else "Thinking…"
+                                        isActivelyThinking ->
+                                            "Reasoning…"
+                                        else ->
+                                            "Thought process"
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (isActivelyThinking) {
+                                        MaterialTheme.colorScheme.onBackground
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                )
+                            }
+                            if (message.thoughtProcess.isNotBlank()) {
+                                Icon(
+                                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                                    contentDescription = if (thoughtsExpanded) "Hide thought process" else "Show thought process",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier
+                                        .size(18.dp)
+                                        .rotate(thoughtChevronRotation)
+                                )
+                            }
                         }
-                        if (message.thoughtProcess.isNotBlank()) {
-                            Icon(
-                                imageVector = Icons.Rounded.KeyboardArrowDown,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier
-                                    .size(18.dp)
-                                    .rotate(thoughtChevronRotation)
-                            )
-                        }
-                    }
 
-                    AnimatedVisibility(visible = thoughtsExpanded && message.thoughtProcess.isNotBlank()) {
-                        Text(
-                            text = message.thoughtProcess,
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                fontFamily = JetBrainsMonoFamily
-                            ),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(top = 10.dp)
-                        )
+                        AnimatedVisibility(
+                            visible = thoughtsExpanded && message.thoughtProcess.isNotBlank(),
+                            enter = expandVertically(tween(200)) + fadeIn(tween(180)),
+                            exit = shrinkVertically(tween(180)) + fadeOut(tween(120))
+                        ) {
+                            Text(
+                                text = message.thoughtProcess,
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontFamily = JetBrainsMonoFamily
+                                ),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(top = 10.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -582,77 +631,140 @@ private fun AssistantMessageBlock(
 
         // Main Rich Markdown + Downloadable Syntax-Highlighted Code Content
         if (message.content.isNotBlank()) {
-            val renderedMarkdown = if (isGenerating) "${message.content} ▍" else message.content
             OnyxMarkdownContent(
-                markdown = renderedMarkdown,
+                markdown = message.content,
                 showLineNumbers = showLineNumbers,
+                isStreaming = isGenerating,
                 onDownloadCode = onDownloadCode,
                 onSaveCodeAs = onSaveCodeAs
             )
         }
 
-        // Authentic Error Display with Retry
+        // Authentic Error Display with Retry + Optional Free Flash Fallback
         if (!message.errorMessage.isNullOrBlank()) {
+            val offerFlashFallback = !modelOption.isFreeTier &&
+                modelOption != GeminiModelOption.GEMINI_3_8_FLASH
+
             Surface(
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.errorContainer,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.6f)),
-                modifier = Modifier.fillMaxWidth()
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("message_error_card")
             ) {
-                Row(
-                    modifier = Modifier.padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.ErrorOutline,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Text(
-                        text = message.errorMessage,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onErrorContainer,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable(onClick = onRegenerate)
+                    Row(
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text(
-                            text = "Retry",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onError,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        Icon(
+                            imageVector = Icons.Outlined.ErrorOutline,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier
+                                .padding(top = 1.dp)
+                                .size(20.dp)
                         )
+                        Text(
+                            text = message.errorMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onRegenerate()
+                                }
+                                .testTag("error_retry_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Refresh,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onError,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = "Retry",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onError
+                                )
+                            }
+                        }
+
+                        if (offerFlashFallback) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                border = BorderStroke(1.dp, onyxColors.hairlineStrong),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .clickable {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onRetryWithFallbackModel(GeminiModelOption.GEMINI_3_8_FLASH)
+                                    }
+                                    .testTag("error_fallback_flash_button")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = onyxColors.readyAccent,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Text(
+                                        text = "Try 3.8 Flash",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onBackground
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
 
-        // Response Action Strip (Copy, Download All Code, Regenerate)
-        if (!isGenerating && (message.content.isNotBlank() || isError)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
+        // Response Action Strip (only when there is actual response content — avoids duplicate Retry/Regenerate)
+        if (!isGenerating && message.content.isNotBlank()) {
+            FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier.padding(top = 2.dp)
             ) {
-                if (message.content.isNotBlank()) {
-                    ActionPill(
-                        icon = if (copiedFull) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
-                        label = if (copiedFull) "Copied" else "Copy",
-                        highlighted = copiedFull,
-                        onClick = {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            clipboard.setText(AnnotatedString(message.content))
-                            copiedFull = true
-                        }
-                    )
-                }
+                ActionPill(
+                    icon = if (copiedFull) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
+                    label = if (copiedFull) "Copied" else "Copy",
+                    highlighted = copiedFull,
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        clipboard.setText(AnnotatedString(message.content))
+                        copiedFull = true
+                    }
+                )
 
                 if (codeBlocks.size > 1) {
                     ActionPill(
@@ -666,17 +778,15 @@ private fun AssistantMessageBlock(
                     )
                 }
 
-                if (message.content.isNotBlank()) {
-                    ActionPill(
-                        icon = Icons.Outlined.Share,
-                        label = "Share",
-                        highlighted = false,
-                        onClick = {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onShareResponse(message.content)
-                        }
-                    )
-                }
+                ActionPill(
+                    icon = Icons.Outlined.Share,
+                    label = "Share",
+                    highlighted = false,
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onShareResponse(message.content)
+                    }
+                )
 
                 ActionPill(
                     icon = Icons.Outlined.Refresh,
@@ -703,13 +813,17 @@ private fun ActionPill(
     Surface(
         shape = RoundedCornerShape(999.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, onyxColors.hairlineSubtle),
+        border = BorderStroke(
+            1.dp,
+            if (highlighted) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+            else onyxColors.hairlineSubtle
+        ),
         modifier = Modifier
             .clip(RoundedCornerShape(999.dp))
             .clickable(onClick = onClick)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {

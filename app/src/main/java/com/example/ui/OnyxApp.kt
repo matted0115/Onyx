@@ -16,7 +16,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -59,6 +58,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -87,6 +87,7 @@ fun OnyxApp(
     val threads by viewModel.threads.collectAsStateWithLifecycle()
     val currentThreadId by viewModel.currentThreadId.collectAsStateWithLifecycle()
     val messages by viewModel.currentMessages.collectAsStateWithLifecycle()
+    val currentLiveStream by viewModel.currentLiveStream.collectAsStateWithLifecycle()
     val composerText by viewModel.composerText.collectAsStateWithLifecycle()
     val pendingAttachments by viewModel.pendingAttachments.collectAsStateWithLifecycle()
     val isImportingMedia by viewModel.isImportingMedia.collectAsStateWithLifecycle()
@@ -258,6 +259,7 @@ fun OnyxApp(
                 topBar = {
                     OnyxTopBar(
                         settings = settings,
+                        hasMessages = messages.isNotEmpty(),
                         backgroundActiveCount = otherBgCount,
                         showDrawerButton = showDrawerToggle,
                         onOpenDrawer = { scope.launch { drawerState.open() } },
@@ -289,7 +291,6 @@ fun OnyxApp(
                             onToggleAudioPlayback = viewModel::toggleAudioPlayback,
                             onCycleThinking = viewModel::cycleThinkingLevel,
                             onCycleMediaResolution = viewModel::cycleMediaResolution,
-                            onOpenModelConfig = { showModelConfigSheet = true },
                             onSend = { sendWithOptionalNotificationPermission() },
                             onStopGeneration = viewModel::stopCurrentGeneration,
                             modifier = Modifier.widthIn(max = 780.dp)
@@ -306,7 +307,6 @@ fun OnyxApp(
                     if (messages.isEmpty()) {
                         EmptyChatCanvas(
                             settings = settings,
-                            onSelectModel = viewModel::updateModel,
                             onStarterSelected = { prompt ->
                                 viewModel.sendStarterPrompt(prompt)
                             },
@@ -315,7 +315,7 @@ fun OnyxApp(
                     } else {
                         LazyColumn(
                             state = listState,
-                            contentPadding = PaddingValues(top = 8.dp, bottom = 20.dp),
+                            contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                             modifier = Modifier
                                 .fillMaxSize()
@@ -325,8 +325,12 @@ fun OnyxApp(
                                 items = messages,
                                 key = { it.id }
                             ) { message ->
+                                val startedAt = currentLiveStream
+                                    ?.takeIf { it.messageId == message.id }
+                                    ?.startedAtMs
                                 MessageItemRow(
                                     message = message,
+                                    liveStreamStartedAtMs = startedAt,
                                     showLineNumbers = settings.showCodeLineNumbers,
                                     audioPlaybackState = audioPlaybackState,
                                     onOpenImage = viewModel::openLightbox,
@@ -344,13 +348,14 @@ fun OnyxApp(
                                         )
                                     },
                                     onReusePrompt = viewModel::applyStarterPrompt,
-                                    onRegenerate = viewModel::regenerateMessage
+                                    onRegenerate = viewModel::regenerateMessage,
+                                    onRetryWithFallbackModel = viewModel::retryWithModel
                                 )
                             }
                         }
 
                         // Floating scroll-to-bottom pill when user scrolls up
-                        androidx.compose.animation.AnimatedVisibility(
+                        AnimatedVisibility(
                             visible = !isNearBottom && messages.isNotEmpty(),
                             enter = fadeIn(),
                             exit = fadeOut(),
@@ -363,7 +368,7 @@ fun OnyxApp(
                                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                                 border = BorderStroke(1.dp, onyxColors.hairlineStrong),
                                 modifier = Modifier
-                                    .size(42.dp)
+                                    .size(44.dp)
                                     .clip(CircleShape)
                                     .clickable {
                                         scope.launch {
@@ -372,6 +377,7 @@ fun OnyxApp(
                                             }
                                         }
                                     }
+                                    .testTag("scroll_to_bottom_button")
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(

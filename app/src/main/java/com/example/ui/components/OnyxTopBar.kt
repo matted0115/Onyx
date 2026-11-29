@@ -42,6 +42,8 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -81,6 +83,7 @@ fun modelFamilyContainer(family: ModelFamily, colors: OnyxExtendedColors): Color
 @Composable
 fun OnyxTopBar(
     settings: ChatSettings,
+    hasMessages: Boolean,
     backgroundActiveCount: Int,
     showDrawerButton: Boolean,
     onOpenDrawer: () -> Unit,
@@ -89,6 +92,7 @@ fun OnyxTopBar(
     modifier: Modifier = Modifier
 ) {
     val onyxColors = LocalOnyxColors.current
+    val haptics = LocalHapticFeedback.current
     val activeAccent = modelFamilyAccent(settings.model.family, onyxColors)
     val pulseTransition = rememberInfiniteTransition(label = "bg_pulse")
     val pulseAlpha by pulseTransition.animateFloat(
@@ -125,7 +129,10 @@ fun OnyxTopBar(
             if (showDrawerButton) {
                 Box(contentAlignment = Alignment.Center) {
                     IconButton(
-                        onClick = onOpenDrawer,
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onOpenDrawer()
+                        },
                         modifier = Modifier
                             .size(48.dp)
                             .testTag("open_drawer_button")
@@ -153,16 +160,19 @@ fun OnyxTopBar(
                 Spacer(modifier = Modifier.width(8.dp))
             }
 
-            // Minimalist Google-style Model + Thinking Trigger Pill
+            // Sleek centered Model + Thinking Trigger Pill
             Surface(
                 shape = RoundedCornerShape(999.dp),
                 color = MaterialTheme.colorScheme.surfaceContainer,
-                border = BorderStroke(1.dp, onyxColors.hairlineSubtle),
+                border = BorderStroke(1.dp, onyxColors.hairlineStrong.copy(alpha = 0.8f)),
                 modifier = Modifier
                     .weight(1f, fill = false)
                     .padding(horizontal = 8.dp)
                     .clip(RoundedCornerShape(999.dp))
-                    .clickable(onClick = onOpenModelConfig)
+                    .clickable {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onOpenModelConfig()
+                    }
                     .testTag("model_config_pill")
             ) {
                 Row(
@@ -180,7 +190,7 @@ fun OnyxTopBar(
                     Text(
                         text = settings.model.shortName,
                         fontFamily = PlusJakartaSansFamily,
-                        fontWeight = FontWeight.Medium,
+                        fontWeight = FontWeight.SemiBold,
                         fontSize = 14.5.sp,
                         color = MaterialTheme.colorScheme.onBackground,
                         maxLines = 1,
@@ -191,14 +201,14 @@ fun OnyxTopBar(
                         Text(
                             text = "·",
                             style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
                         )
                         Text(
                             text = settings.thinkingLevel.displayName,
                             fontFamily = PlusJakartaSansFamily,
-                            fontWeight = FontWeight.Normal,
-                            fontSize = 13.5.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 13.sp,
+                            color = onyxColors.thinkingAccent,
                             maxLines = 1
                         )
                     }
@@ -213,7 +223,11 @@ fun OnyxTopBar(
             }
 
             IconButton(
-                onClick = onNewChat,
+                onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onNewChat()
+                },
+                enabled = hasMessages,
                 modifier = Modifier
                     .size(48.dp)
                     .testTag("new_chat_button")
@@ -221,13 +235,17 @@ fun OnyxTopBar(
                 Icon(
                     imageVector = Icons.Outlined.AddComment,
                     contentDescription = stringResource(R.string.cd_new_chat),
-                    tint = MaterialTheme.colorScheme.onBackground,
+                    tint = if (hasMessages) {
+                        MaterialTheme.colorScheme.onBackground
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                    },
                     modifier = Modifier.size(22.dp)
                 )
             }
         }
 
-        // Sleek contextual banner ONLY when another thread is actively streaming in background
+        // Contextual banner only when another thread is actively streaming in background
         AnimatedVisibility(
             visible = backgroundActiveCount > 0,
             enter = expandVertically() + fadeIn(),

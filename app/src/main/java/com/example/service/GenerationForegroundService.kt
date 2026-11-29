@@ -125,6 +125,9 @@ class GenerationForegroundService : Service() {
             nm.createNotificationChannel(completeChannel)
         }
 
+        @Volatile
+        private var isServiceRunning: Boolean = false
+
         fun startOrUpdate(
             context: Context,
             activeCount: Int,
@@ -140,18 +143,19 @@ class GenerationForegroundService : Service() {
             }
             try {
                 context.startForegroundService(intent)
+                isServiceRunning = true
             } catch (e: Exception) {
                 Log.w(TAG, "Foreground service start deferred: ${e.message}")
             }
         }
 
         fun stop(context: Context) {
-            val intent = Intent(context, GenerationForegroundService::class.java).apply {
-                action = ACTION_STOP
-            }
+            if (!isServiceRunning) return
+            isServiceRunning = false
             try {
-                context.startService(intent)
-            } catch (_: Exception) {
+                context.stopService(Intent(context, GenerationForegroundService::class.java))
+            } catch (e: Exception) {
+                Log.w(TAG, "Foreground service stop ignored: ${e.message}")
             }
         }
 

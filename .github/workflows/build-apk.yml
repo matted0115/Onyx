@@ -177,7 +177,11 @@ jobs:
             echo "::error::Firebase resources (google_app_id) were not generated into the debug APK!"
             exit 1
           fi
-          echo "Verified google_app_id packaged into debug APK resources."
+          if ! grep -q "recaptcha_site_key" "app/src/main/res/values/firebase_applet_config.xml"; then
+            echo "::error::recaptcha_site_key missing from firebase_applet_config.xml!"
+            exit 1
+          fi
+          echo "Verified google_app_id and recaptcha_site_key packaged into debug APK resources."
 
       - name: Build Release APK (When Release Keystore Secrets Present)
         if: env.HAS_RELEASE_KEYSTORE == 'true'
@@ -197,7 +201,7 @@ jobs:
       - name: Collect Versioned APKs
         run: |
           mkdir -p dist-apks
-          VERSION_TAG="v1.2.${GITHUB_RUN_NUMBER}"
+          VERSION_TAG="v1.3.${GITHUB_RUN_NUMBER}"
           VERSION_CODE=$((100 + GITHUB_RUN_NUMBER))
           echo "VERSION_TAG=${VERSION_TAG}" >> "$GITHUB_ENV"
           echo "VERSION_CODE=${VERSION_CODE}" >> "$GITHUB_ENV"
@@ -215,7 +219,7 @@ jobs:
       - name: Upload APK Artifacts
         uses: actions/upload-artifact@v6
         with:
-          name: Onyx-APK-v1.2.${{ github.run_number }}
+          name: Onyx-APK-v1.3.${{ github.run_number }}
           path: dist-apks/*.apk
           retention-days: 30
 

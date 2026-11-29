@@ -47,6 +47,9 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (!intent.getStringExtra("FIREBASE_APPCHECK_DEBUG_TOKEN").isNullOrEmpty()) {
+            configureAppCheck(this, intent)
+        }
         val threadId = intent.getStringExtra("open_thread_id")
         if (!threadId.isNullOrBlank()) {
             launchThreadId = threadId
