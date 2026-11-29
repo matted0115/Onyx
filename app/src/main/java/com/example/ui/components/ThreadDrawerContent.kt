@@ -164,13 +164,13 @@ fun ThreadDrawerContent(
             }
         }
 
-        // Primary New Chat CTA
+        // Primary New Chat CTA (crisp monochrome pill)
         Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.primary,
+            shape = RoundedCornerShape(999.dp),
+            color = MaterialTheme.colorScheme.onBackground,
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
+                .clip(RoundedCornerShape(999.dp))
                 .clickable(onClick = onNewChat)
                 .testTag("drawer_new_chat_button")
         ) {
@@ -182,14 +182,14 @@ fun ThreadDrawerContent(
                 Icon(
                     imageVector = Icons.Outlined.Add,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onPrimary,
+                    tint = MaterialTheme.colorScheme.background,
                     modifier = Modifier.size(19.dp)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = "New Conversation",
+                    text = "New chat",
                     style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onPrimary
+                    color = MaterialTheme.colorScheme.background
                 )
             }
         }
@@ -201,7 +201,7 @@ fun ThreadDrawerContent(
             singleLine = true,
             placeholder = {
                 Text(
-                    text = "Search chats…",
+                    text = "Search chats",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -214,9 +214,9 @@ fun ThreadDrawerContent(
                     modifier = Modifier.size(18.dp)
                 )
             },
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(999.dp),
             colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = MaterialTheme.colorScheme.primary,
+                focusedBorderColor = onyxColors.hairlineStrong,
                 unfocusedBorderColor = onyxColors.hairlineSubtle,
                 focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
                 unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer
@@ -264,7 +264,7 @@ fun ThreadDrawerContent(
                     var menuOpen by remember(thread.id) { mutableStateOf(false) }
 
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(16.dp),
                         color = if (isSelected) {
                             MaterialTheme.colorScheme.surfaceContainerHigh
                         } else {
@@ -272,12 +272,12 @@ fun ThreadDrawerContent(
                         },
                         border = BorderStroke(
                             1.dp,
-                            if (isSelected) modelAccent.copy(alpha = 0.65f)
-                            else onyxColors.hairlineSubtle.copy(alpha = 0.5f)
+                            if (isSelected) onyxColors.hairlineStrong
+                            else onyxColors.hairlineSubtle.copy(alpha = 0.35f)
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(16.dp))
                             .clickable { onSelectThread(thread.id) }
                     ) {
                         Row(

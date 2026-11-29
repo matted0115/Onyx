@@ -11,9 +11,11 @@ import com.example.data.model.AttachmentItem
 import com.example.data.model.AttachmentJsonCodec
 import com.example.data.model.AttachmentType
 import com.example.data.model.ChatSettings
+import com.example.data.model.GeminiModelOption
 import com.example.data.model.LiveStreamState
 import com.example.data.model.MessageStatus
 import com.example.data.model.ThinkingLevelOption
+import com.example.ensureFirebaseInitialized
 import com.example.service.GenerationForegroundService
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
@@ -262,7 +264,8 @@ class GenerationCoordinator private constructor(private val appContext: Context)
             }
 
             val contents = buildRequestContents(promptHistoryMessages, settings)
-            val model = buildGenerativeModel(settings)
+            val resolvedModel = resolveEffectiveModel(settings, promptHistoryMessages)
+            val model = buildGenerativeModel(settings, resolvedModel)
 
             val hasHeavyInput = promptHistoryMessages.lastOrNull()?.let { last ->
                 AttachmentJsonCodec.decode(last.attachmentsJson).any {
@@ -424,11 +427,47 @@ class GenerationCoordinator private constructor(private val appContext: Context)
         }
     }
 
-    private fun buildGenerativeModel(settings: ChatSettings): GenerativeModel {
+    private fun resolveEffectiveModel(
+        settings: ChatSettings,
+        promptHistoryMessages: List<ChatMessageEntity>
+    ): GeminiModelOption {
+        if (settings.model != GeminiModelOption.AUTO) return settings.model
+
+        val lastUser = promptHistoryMessages.lastOrNull { it.role == "user" }
+        val text = lastUser?.content.orEmpty()
+        val attachments = AttachmentJsonCodec.decode(lastUser?.attachmentsJson)
+        val lower = text.lowercase()
+
+        val hasDeepSignals = settings.thinkingLevel == ThinkingLevelOption.HIGH ||
+            settings.thinkingLevel == ThinkingLevelOption.XHIGH ||
+            text.length > 360 ||
+            attachments.any { it.type == AttachmentType.CODE || it.type == AttachmentType.DOCUMENT } ||
+            listOf(
+                "architect", "design", "trade-off", "tradeoff", "proof", "algorithm",
+                "debug", "refactor", "optimize", "distributed", "theorem", "security"
+            ).any { it in lower }
+
+        return when {
+            hasDeepSignals -> GeminiModelOption.GEMINI_4_NEON
+            attachments.isNotEmpty() || text.length > 120 -> GeminiModelOption.GEMINI_4_HYDROGEN
+            else -> GeminiModelOption.GEMINI_3_8_FLASH
+        }
+    }
+
+    private fun buildGenerativeModel(
+        settings: ChatSettings,
+        resolvedModel: GeminiModelOption
+    ): GenerativeModel {
+        val firebaseApp = ensureFirebaseInitialized(appContext)
+            ?: throw IllegalStateException(
+                "Firebase is not configured in this APK build (app/google-services.json was missing when the APK was compiled). " +
+                    "Commit app/google-services.json or add the GOOGLE_SERVICES_JSON GitHub Actions secret, then rebuild and update."
+            )
+
         val config = generationConfig {
             temperature = settings.temperature
             maxOutputTokens = settings.maxOutputTokens
-            if (settings.model.supportsThinking) {
+            if (resolvedModel.supportsThinking) {
                 thinkingConfig = thinkingConfig {
                     thinkingBudget = settings.thinkingLevel.budgetTokens
                     includeThoughts = settings.thinkingLevel != ThinkingLevelOption.OFF
@@ -437,8 +476,8 @@ class GenerationCoordinator private constructor(private val appContext: Context)
         }
 
         val instruction = settings.effectiveSystemInstruction
-        return Firebase.ai.generativeModel(
-            modelName = settings.model.modelId,
+        return Firebase.ai(app = firebaseApp).generativeModel(
+            modelName = resolvedModel.modelId,
             generationConfig = config,
             systemInstruction = if (instruction.isNotBlank()) {
                 content { text(instruction) }

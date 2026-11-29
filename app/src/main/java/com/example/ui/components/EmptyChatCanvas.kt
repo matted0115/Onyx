@@ -9,7 +9,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,6 +29,7 @@ import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -49,12 +49,15 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.model.ChatSettings
 import com.example.data.model.GeminiModelOption
 import com.example.ui.theme.LocalOnyxColors
+import com.example.ui.theme.PlusJakartaSansFamily
 
 @Composable
 fun EmptyChatCanvas(
@@ -70,22 +73,20 @@ fun EmptyChatCanvas(
 
     val haloTransition = rememberInfiniteTransition(label = "emblem_halo")
     val haloAlpha by haloTransition.animateFloat(
-        initialValue = 0.14f,
-        targetValue = 0.30f,
+        initialValue = 0.08f,
+        targetValue = 0.22f,
         animationSpec = infiniteRepeatable(
-            animation = tween(2600),
+            animation = tween(2800),
             repeatMode = RepeatMode.Reverse
         ),
         label = "emblem_halo_alpha"
     )
 
-    val featuredModels = GeminiModelOption.entries
-
     Box(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 14.dp),
+            .padding(horizontal = 20.dp, vertical = 16.dp),
         contentAlignment = Alignment.Center
     ) {
         Column(
@@ -93,12 +94,12 @@ fun EmptyChatCanvas(
                 .widthIn(max = 540.dp)
                 .fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
-            // Obsidian Emblem with breathing model-tinted OLED halo
+            // Subtle Obsidian Crystal Emblem on true #000000
             Box(
                 modifier = Modifier
-                    .size(144.dp)
+                    .size(128.dp)
                     .drawBehind {
                         drawCircle(
                             brush = Brush.radialGradient(
@@ -107,7 +108,7 @@ fun EmptyChatCanvas(
                                     Color.Transparent
                                 )
                             ),
-                            radius = size.minDimension * 0.54f
+                            radius = size.minDimension * 0.56f
                         )
                     },
                 contentAlignment = Alignment.Center
@@ -117,12 +118,12 @@ fun EmptyChatCanvas(
                     contentDescription = stringResource(R.string.cd_onyx_emblem),
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
-                        .size(116.dp)
-                        .clip(RoundedCornerShape(28.dp))
+                        .size(102.dp)
+                        .clip(RoundedCornerShape(26.dp))
                 )
                 Box(
                     modifier = Modifier
-                        .size(120.dp)
+                        .size(106.dp)
                         .background(
                             Brush.radialGradient(
                                 colors = listOf(
@@ -137,87 +138,67 @@ fun EmptyChatCanvas(
 
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Text(
-                    text = "Onyx",
-                    style = MaterialTheme.typography.displaySmall,
-                    color = MaterialTheme.colorScheme.onBackground
+                    text = "How can I help?",
+                    style = MaterialTheme.typography.displaySmall.copy(fontSize = 30.sp),
+                    color = MaterialTheme.colorScheme.onBackground,
+                    textAlign = TextAlign.Center
                 )
                 Text(
-                    text = "Frontier multimodal intelligence on true AMOLED black",
-                    style = MaterialTheme.typography.bodyMedium,
+                    text = "${settings.model.menuTitle} · ${settings.model.menuSubtitle}",
+                    fontFamily = PlusJakartaSansFamily,
+                    fontWeight = FontWeight.Normal,
+                    fontSize = 14.5.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
                 )
             }
 
-            // One-tap Model Quick-Switcher Row (3.8 Flash • 4 Hydrogen • 4 Neon • 4 Argon)
-            Row(
-                modifier = Modifier
-                    .horizontalScroll(rememberScrollState())
-                    .padding(vertical = 2.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                featuredModels.forEach { model ->
-                    val selected = settings.model == model
-                    val accent = modelFamilyAccent(model.family, onyxColors)
-                    val container = modelFamilyContainer(model.family, onyxColors)
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = if (selected) container else MaterialTheme.colorScheme.surfaceContainer,
-                        border = BorderStroke(
-                            width = if (selected) 1.2.dp else 1.dp,
-                            color = if (selected) accent else onyxColors.hairlineSubtle
-                        ),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .clickable {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onSelectModel(model)
-                            }
-                            .testTag("quick_model_${model.modelId}")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(accent)
-                            )
-                            Text(
-                                text = model.shortName,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-            }
-
+            // Single sleek clickable Mode & Thinking selector pill (opens clean Google-style sheet)
             Surface(
                 shape = RoundedCornerShape(999.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                color = MaterialTheme.colorScheme.surfaceContainer,
                 border = BorderStroke(1.dp, onyxColors.hairlineSubtle),
                 modifier = Modifier
                     .clip(RoundedCornerShape(999.dp))
-                    .clickable(onClick = onOpenModelConfig)
+                    .clickable {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onOpenModelConfig()
+                    }
+                    .testTag("empty_mode_selector_pill")
             ) {
-                Text(
-                    text = "Thinking ${settings.thinkingLevel.displayName} • Media ${settings.mediaResolution.shortLabel} • Tap for Studio Controls",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp)
-                )
+                Row(
+                    modifier = Modifier.padding(start = 14.dp, end = 12.dp, top = 9.dp, bottom = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(activeAccent)
+                    )
+                    Text(
+                        text = "Thinking: ${settings.thinkingLevel.displayName}  ·  ${settings.mediaResolution.shortLabel}",
+                        fontFamily = PlusJakartaSansFamily,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.9f)
+                    )
+                    Icon(
+                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = "Change model or thinking level",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             }
 
-            Spacer(modifier = Modifier.height(2.dp))
+            Spacer(modifier = Modifier.height(4.dp))
 
+            // Clean 2x2 Editorial Prompt Starters
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -228,16 +209,24 @@ fun EmptyChatCanvas(
                 ) {
                     StarterCard(
                         icon = Icons.Outlined.Code,
-                        title = "Production Code",
+                        title = "Write code",
+                        subtitle = "Kotlin rate limiter + tests",
                         prompt = "Write a clean Kotlin Coroutines rate limiter class with token bucket logic and unit tests.",
-                        onClick = onStarterSelected,
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onStarterSelected(it)
+                        },
                         modifier = Modifier.weight(1f)
                     )
                     StarterCard(
                         icon = Icons.Outlined.Psychology,
-                        title = "Deep Reasoning",
+                        title = "Deep analysis",
+                        subtitle = "Android 15 sync architecture",
                         prompt = "Design a fault-tolerant offline-first sync architecture for an Android 15 app and explain every trade-off.",
-                        onClick = onStarterSelected,
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onStarterSelected(it)
+                        },
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -247,16 +236,24 @@ fun EmptyChatCanvas(
                 ) {
                     StarterCard(
                         icon = Icons.Outlined.Visibility,
-                        title = "Multi-File Export",
+                        title = "Multi-file build",
+                        subtitle = "Downloadable web dashboard",
                         prompt = "Generate a complete responsive HTML, CSS, and TypeScript dashboard component split into downloadable files.",
-                        onClick = onStarterSelected,
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onStarterSelected(it)
+                        },
                         modifier = Modifier.weight(1f)
                     )
                     StarterCard(
                         icon = Icons.Outlined.GraphicEq,
-                        title = "Audio & Video",
+                        title = "Multimodal",
+                        subtitle = "Audio, video & vision workflow",
                         prompt = "How can I use your multimodal capabilities to transcribe voice notes, inspect video clips, and extract structured action items?",
-                        onClick = onStarterSelected,
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onStarterSelected(it)
+                        },
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -269,40 +266,43 @@ fun EmptyChatCanvas(
 private fun StarterCard(
     icon: ImageVector,
     title: String,
+    subtitle: String,
     prompt: String,
     onClick: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val onyxColors = LocalOnyxColors.current
     Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
         border = BorderStroke(1.dp, onyxColors.hairlineSubtle),
         modifier = modifier
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(20.dp))
             .clickable { onClick(prompt) }
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
+                tint = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.88f),
                 modifier = Modifier.size(20.dp)
             )
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onBackground
-            )
-            Text(
-                text = prompt,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2
+                )
+            }
         }
     }
 }

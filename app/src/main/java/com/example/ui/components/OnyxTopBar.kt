@@ -27,8 +27,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AddComment
-import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Menu
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -44,18 +44,22 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.model.ChatSettings
 import com.example.data.model.ModelFamily
 import com.example.data.model.ThinkingLevelOption
 import com.example.ui.theme.LocalOnyxColors
 import com.example.ui.theme.OnyxExtendedColors
+import com.example.ui.theme.PlusJakartaSansFamily
 
 @Composable
 fun modelFamilyAccent(family: ModelFamily, colors: OnyxExtendedColors): Color {
     return when (family) {
+        ModelFamily.AUTO -> colors.autoAccent
         ModelFamily.FREE_FLASH -> colors.readyAccent
         ModelFamily.GEMINI_4_FAST -> colors.hydrogenAccent
         ModelFamily.GEMINI_4_FRONTIER -> colors.neonAccent
@@ -66,6 +70,7 @@ fun modelFamilyAccent(family: ModelFamily, colors: OnyxExtendedColors): Color {
 @Composable
 fun modelFamilyContainer(family: ModelFamily, colors: OnyxExtendedColors): Color {
     return when (family) {
+        ModelFamily.AUTO -> colors.autoContainer
         ModelFamily.FREE_FLASH -> colors.readyContainer
         ModelFamily.GEMINI_4_FAST -> colors.hydrogenContainer
         ModelFamily.GEMINI_4_FRONTIER -> colors.neonContainer
@@ -104,7 +109,7 @@ fun OnyxTopBar(
                     colors = listOf(
                         MaterialTheme.colorScheme.background,
                         MaterialTheme.colorScheme.background,
-                        MaterialTheme.colorScheme.background.copy(alpha = 0.92f)
+                        MaterialTheme.colorScheme.background.copy(alpha = 0.94f)
                     )
                 )
             )
@@ -113,7 +118,7 @@ fun OnyxTopBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 8.dp),
+                .padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -136,8 +141,8 @@ fun OnyxTopBar(
                         Box(
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
-                                .padding(top = 10.dp, end = 10.dp)
-                                .size(9.dp)
+                                .padding(top = 11.dp, end = 11.dp)
+                                .size(8.dp)
                                 .alpha(pulseAlpha)
                                 .clip(CircleShape)
                                 .background(MaterialTheme.colorScheme.primary)
@@ -148,11 +153,11 @@ fun OnyxTopBar(
                 Spacer(modifier = Modifier.width(8.dp))
             }
 
-            // Center interactive Model + Thinking + Media pill with soft model-tinted rim
+            // Minimalist Google-style Model + Thinking Trigger Pill
             Surface(
                 shape = RoundedCornerShape(999.dp),
                 color = MaterialTheme.colorScheme.surfaceContainer,
-                border = BorderStroke(1.dp, activeAccent.copy(alpha = 0.45f)),
+                border = BorderStroke(1.dp, onyxColors.hairlineSubtle),
                 modifier = Modifier
                     .weight(1f, fill = false)
                     .padding(horizontal = 8.dp)
@@ -161,28 +166,22 @@ fun OnyxTopBar(
                     .testTag("model_config_pill")
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                    modifier = Modifier.padding(start = 14.dp, end = 10.dp, top = 9.dp, bottom = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(12.dp)
+                            .size(7.dp)
                             .clip(CircleShape)
-                            .background(activeAccent.copy(alpha = 0.22f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(6.dp)
-                                .clip(CircleShape)
-                                .background(activeAccent)
-                        )
-                    }
+                            .background(activeAccent)
+                    )
 
                     Text(
                         text = settings.model.shortName,
-                        style = MaterialTheme.typography.labelLarge,
+                        fontFamily = PlusJakartaSansFamily,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 14.5.sp,
                         color = MaterialTheme.colorScheme.onBackground,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -191,34 +190,24 @@ fun OnyxTopBar(
                     if (settings.thinkingLevel != ThinkingLevelOption.OFF) {
                         Text(
                             text = "·",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
                         )
                         Text(
-                            text = settings.thinkingLevel.shortLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = onyxColors.thinkingAccent,
+                            text = settings.thinkingLevel.displayName,
+                            fontFamily = PlusJakartaSansFamily,
+                            fontWeight = FontWeight.Normal,
+                            fontSize = 13.5.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1
                         )
                     }
 
-                    Text(
-                        text = "·",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        text = settings.mediaResolution.shortLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        maxLines = 1
-                    )
-
                     Icon(
-                        imageVector = Icons.Outlined.KeyboardArrowDown,
+                        imageVector = Icons.Rounded.KeyboardArrowDown,
                         contentDescription = stringResource(R.string.cd_model_settings),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(19.dp)
                     )
                 }
             }
@@ -252,8 +241,8 @@ fun OnyxTopBar(
             ) {
                 Surface(
                     shape = RoundedCornerShape(999.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, onyxColors.hairlineStrong),
                     modifier = Modifier
                         .clip(RoundedCornerShape(999.dp))
                         .clickable(onClick = onOpenDrawer)
@@ -272,9 +261,9 @@ fun OnyxTopBar(
                                 .background(MaterialTheme.colorScheme.primary)
                         )
                         Text(
-                            text = "$backgroundActiveCount background response${if (backgroundActiveCount > 1) "s" else ""} running • Tap to view",
+                            text = "$backgroundActiveCount background response${if (backgroundActiveCount > 1) "s" else ""} running",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                            color = MaterialTheme.colorScheme.onBackground
                         )
                     }
                 }

@@ -5,6 +5,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 enum class ModelFamily {
+    AUTO,
     FREE_FLASH,
     GEMINI_4_FAST,
     GEMINI_4_FRONTIER,
@@ -13,6 +14,8 @@ enum class ModelFamily {
 
 enum class GeminiModelOption(
     val modelId: String,
+    val menuTitle: String,
+    val menuSubtitle: String,
     val displayName: String,
     val shortName: String,
     val tierBadge: String,
@@ -22,41 +25,36 @@ enum class GeminiModelOption(
     val supportsThinking: Boolean,
     val isFreeTier: Boolean
 ) {
-    GEMINI_3_8_FLASH(
-        modelId = "gemini-3.8-flash",
-        displayName = "Gemini 3.8 Flash",
-        shortName = "3.8 Flash",
-        tierBadge = "FREE FRONTIER",
+    AUTO(
+        modelId = "auto",
+        menuTitle = "Auto",
+        menuSubtitle = "Adapts to your needs",
+        displayName = "Auto",
+        shortName = "Auto",
+        tierBadge = "SMART ROUTING",
         contextLabel = "1M CTX",
-        description = "Flagship free frontier model for coding, reasoning, vision, audio, and video.",
-        family = ModelFamily.FREE_FLASH,
-        supportsThinking = true,
-        isFreeTier = true
-    ),
-    GEMINI_3_5_FLASH_LITE(
-        modelId = "gemini-3.5-flash-lite",
-        displayName = "Gemini 3.5 Flash-Lite",
-        shortName = "3.5 Lite",
-        tierBadge = "FREE ULTRA-FAST",
-        contextLabel = "1M CTX",
-        description = "Ultra-low latency everyday multimodal model with high throughput.",
-        family = ModelFamily.FREE_FLASH,
+        description = "Automatically picks the best Gemini model for each prompt and attachment.",
+        family = ModelFamily.AUTO,
         supportsThinking = true,
         isFreeTier = true
     ),
     GEMINI_4_HYDROGEN(
         modelId = "gemini-4-hydrogen",
+        menuTitle = "Everyday help",
+        menuSubtitle = "4 Hydrogen",
         displayName = "Gemini 4 Hydrogen",
         shortName = "4 Hydrogen",
         tierBadge = "GEMINI 4 • FAST",
         contextLabel = "1M CTX",
-        description = "High-speed Gemini 4 execution engine built for rapid coding, iteration, and multimodal tasks.",
+        description = "Fast Gemini 4 execution engine built for everyday coding, writing, and multimodal tasks.",
         family = ModelFamily.GEMINI_4_FAST,
         supportsThinking = true,
         isFreeTier = false
     ),
     GEMINI_4_NEON(
         modelId = "gemini-4-neon",
+        menuTitle = "Deeper analysis",
+        menuSubtitle = "4 Neon",
         displayName = "Gemini 4 Neon",
         shortName = "4 Neon",
         tierBadge = "GEMINI 4 • FRONTIER",
@@ -68,6 +66,8 @@ enum class GeminiModelOption(
     ),
     GEMINI_4_ARGON(
         modelId = "gemini-4-argon",
+        menuTitle = "Maximum reasoning",
+        menuSubtitle = "4 Argon",
         displayName = "Gemini 4 Argon",
         shortName = "4 Argon",
         tierBadge = "GEMINI 4 • MAX",
@@ -76,6 +76,32 @@ enum class GeminiModelOption(
         family = ModelFamily.GEMINI_4_MAX,
         supportsThinking = true,
         isFreeTier = false
+    ),
+    GEMINI_3_8_FLASH(
+        modelId = "gemini-3.8-flash",
+        menuTitle = "Free frontier",
+        menuSubtitle = "3.8 Flash",
+        displayName = "Gemini 3.8 Flash",
+        shortName = "3.8 Flash",
+        tierBadge = "FREE FRONTIER",
+        contextLabel = "1M CTX",
+        description = "Flagship free frontier model for coding, reasoning, vision, audio, and video.",
+        family = ModelFamily.FREE_FLASH,
+        supportsThinking = true,
+        isFreeTier = true
+    ),
+    GEMINI_3_5_FLASH_LITE(
+        modelId = "gemini-3.5-flash-lite",
+        menuTitle = "Ultra-fast lite",
+        menuSubtitle = "3.5 Flash-Lite",
+        displayName = "Gemini 3.5 Flash-Lite",
+        shortName = "3.5 Lite",
+        tierBadge = "FREE ULTRA-FAST",
+        contextLabel = "1M CTX",
+        description = "Ultra-low latency everyday multimodal model with high throughput.",
+        family = ModelFamily.FREE_FLASH,
+        supportsThinking = true,
+        isFreeTier = true
     );
 
     companion object {
@@ -96,35 +122,35 @@ enum class ThinkingLevelOption(
         displayName = "Off",
         shortLabel = "Off",
         budgetTokens = 0,
-        description = "Direct immediate answers with zero reasoning overhead."
+        description = "Instant, no reasoning"
     ),
     LOW(
         key = "low",
         displayName = "Low",
         shortLabel = "Low",
         budgetTokens = 1024,
-        description = "Quick sanity check for everyday questions and light code."
+        description = "Fast and efficient"
     ),
     MEDIUM(
         key = "medium",
-        displayName = "Med",
-        shortLabel = "Med",
+        displayName = "Medium",
+        shortLabel = "Medium",
         budgetTokens = 4096,
-        description = "Balanced step-by-step reasoning for engineering and analysis."
+        description = "Balanced depth"
     ),
     HIGH(
         key = "high",
         displayName = "High",
         shortLabel = "High",
         budgetTokens = 12288,
-        description = "Deep multi-step deliberation for hard coding, debugging, and math."
+        description = "Extra thorough"
     ),
     XHIGH(
         key = "xhigh",
         displayName = "Max",
         shortLabel = "Max",
         budgetTokens = 24576,
-        description = "Extended maximum-effort reasoning ideal for Gemini 4 Neon, Hydrogen & Argon."
+        description = "Deepest frontier reasoning"
     );
 
     fun next(): ThinkingLevelOption {
@@ -140,6 +166,8 @@ enum class ThinkingLevelOption(
 
 enum class MediaResolutionOption(
     val key: String,
+    val menuTitle: String,
+    val menuSubtitle: String,
     val displayName: String,
     val shortLabel: String,
     val maxDimensionPx: Int,
@@ -148,6 +176,8 @@ enum class MediaResolutionOption(
 ) {
     LOW(
         key = "low",
+        menuTitle = "Low",
+        menuSubtitle = "512px · Fast upload",
         displayName = "Low (512px)",
         shortLabel = "512p",
         maxDimensionPx = 512,
@@ -156,6 +186,8 @@ enum class MediaResolutionOption(
     ),
     MEDIUM(
         key = "medium",
+        menuTitle = "Medium",
+        menuSubtitle = "1024px · Balanced clarity",
         displayName = "Medium (1024px)",
         shortLabel = "1024p",
         maxDimensionPx = 1024,
@@ -164,6 +196,8 @@ enum class MediaResolutionOption(
     ),
     HIGH(
         key = "high",
+        menuTitle = "High",
+        menuSubtitle = "2048px · Sharp detail",
         displayName = "High (2048px)",
         shortLabel = "2048p",
         maxDimensionPx = 2048,
@@ -172,6 +206,8 @@ enum class MediaResolutionOption(
     ),
     ULTRA(
         key = "ultra",
+        menuTitle = "Ultra",
+        menuSubtitle = "3072px · Maximum fidelity",
         displayName = "Ultra (3072px)",
         shortLabel = "3072p",
         maxDimensionPx = 3072,

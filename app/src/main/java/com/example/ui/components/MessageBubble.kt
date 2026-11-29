@@ -3,6 +3,7 @@ package com.example.ui.components
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -40,6 +41,7 @@ import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Videocam
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -55,6 +57,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -491,23 +494,28 @@ private fun AssistantMessageBlock(
         // Collapsible Thought Process Accordion
         if (message.thoughtProcess.isNotBlank() || (isGenerating && message.content.isBlank())) {
             val isActivelyThinking = isGenerating && message.content.isBlank()
+            val thoughtChevronRotation by animateFloatAsState(
+                targetValue = if (thoughtsExpanded) 180f else 0f,
+                animationSpec = tween(200),
+                label = "thought_chevron_rotation"
+            )
             Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = onyxColors.thinkingContainer.copy(alpha = 0.65f),
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
                 border = BorderStroke(
                     1.dp,
-                    if (isActivelyThinking) onyxColors.thinkingAccent.copy(alpha = 0.7f)
+                    if (isActivelyThinking) onyxColors.hairlineStrong
                     else onyxColors.hairlineSubtle
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(RoundedCornerShape(16.dp))
                     .clickable(enabled = message.thoughtProcess.isNotBlank()) {
                         userToggledThoughts = true
                         thoughtsExpanded = !thoughtsExpanded
                     }
             ) {
-                Column(modifier = Modifier.padding(12.dp)) {
+                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -520,7 +528,11 @@ private fun AssistantMessageBlock(
                             Icon(
                                 imageVector = Icons.Outlined.Psychology,
                                 contentDescription = null,
-                                tint = onyxColors.thinkingAccent,
+                                tint = if (isActivelyThinking) {
+                                    MaterialTheme.colorScheme.onBackground
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
                                 modifier = Modifier
                                     .size(16.dp)
                                     .alpha(if (isActivelyThinking) pulseAlpha else 1f)
@@ -528,22 +540,28 @@ private fun AssistantMessageBlock(
                             Text(
                                 text = when {
                                     isActivelyThinking && message.thoughtProcess.isBlank() ->
-                                        "Thinking deeply in background…"
+                                        "Thinking…"
                                     isActivelyThinking ->
-                                        "Reasoning…"
+                                        "Show thinking…"
                                     else ->
-                                        "Thought Process"
+                                        "Thought process"
                                 },
                                 style = MaterialTheme.typography.labelMedium,
-                                color = onyxColors.thinkingAccent
+                                color = if (isActivelyThinking) {
+                                    MaterialTheme.colorScheme.onBackground
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
                             )
                         }
                         if (message.thoughtProcess.isNotBlank()) {
                             Icon(
-                                imageVector = if (thoughtsExpanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                                imageVector = Icons.Rounded.KeyboardArrowDown,
                                 contentDescription = null,
-                                tint = onyxColors.thinkingAccent,
-                                modifier = Modifier.size(18.dp)
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .rotate(thoughtChevronRotation)
                             )
                         }
                     }
@@ -555,7 +573,7 @@ private fun AssistantMessageBlock(
                                 fontFamily = JetBrainsMonoFamily
                             ),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(top = 8.dp)
+                            modifier = Modifier.padding(top = 10.dp)
                         )
                     }
                 }

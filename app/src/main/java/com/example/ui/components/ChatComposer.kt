@@ -30,7 +30,6 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -42,6 +41,7 @@ import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.Videocam
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -70,8 +70,10 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.media.AudioPlaybackUiState
@@ -80,8 +82,10 @@ import com.example.data.media.formatFileSize
 import com.example.data.model.AttachmentItem
 import com.example.data.model.AttachmentType
 import com.example.data.model.ChatSettings
+import com.example.data.model.ThinkingLevelOption
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalOnyxColors
+import com.example.ui.theme.PlusJakartaSansFamily
 import java.io.File
 
 @Composable
@@ -114,11 +118,12 @@ fun ChatComposer(
     val canSend = text.isNotBlank() || attachments.isNotEmpty()
     val modelAccent = modelFamilyAccent(settings.model.family, onyxColors)
     var isFocused by remember { mutableStateOf(false) }
+
     val capsuleBorderColor by animateColorAsState(
         targetValue = when {
             isRecording -> MaterialTheme.colorScheme.error
-            isFocused || canSend -> modelAccent.copy(alpha = 0.78f)
-            else -> onyxColors.hairlineStrong
+            isFocused || canSend -> onyxColors.hairlineStrong
+            else -> onyxColors.hairlineSubtle
         },
         label = "composer_border_glow"
     )
@@ -135,7 +140,7 @@ fun ChatComposer(
                 Brush.verticalGradient(
                     colors = listOf(
                         Color.Transparent,
-                        MaterialTheme.colorScheme.background.copy(alpha = 0.92f),
+                        MaterialTheme.colorScheme.background.copy(alpha = 0.94f),
                         MaterialTheme.colorScheme.background
                     )
                 )
@@ -175,7 +180,7 @@ fun ChatComposer(
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(16.dp),
                                     strokeWidth = 2.dp,
-                                    color = MaterialTheme.colorScheme.primary
+                                    color = MaterialTheme.colorScheme.onBackground
                                 )
                                 Text(
                                     text = "Processing…",
@@ -189,12 +194,12 @@ fun ChatComposer(
             }
         }
 
-        // Main Floating Pitch-Black Capsule with animated focus glow
+        // Main Floating Minimalist Obsidian Capsule
         Surface(
-            shape = RoundedCornerShape(26.dp),
+            shape = RoundedCornerShape(28.dp),
             color = MaterialTheme.colorScheme.surfaceContainer,
             border = BorderStroke(
-                width = if (isFocused || isRecording) 1.3.dp else 1.dp,
+                width = if (isFocused || isRecording) 1.2.dp else 1.dp,
                 color = capsuleBorderColor
             ),
             modifier = Modifier.fillMaxWidth()
@@ -214,8 +219,8 @@ fun ChatComposer(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 14.dp, end = 8.dp, top = 12.dp, bottom = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                            .padding(start = 14.dp, end = 8.dp, top = 14.dp, bottom = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         BasicTextField(
                             value = text,
@@ -223,7 +228,7 @@ fun ChatComposer(
                             textStyle = MaterialTheme.typography.bodyLarge.copy(
                                 color = MaterialTheme.colorScheme.onBackground
                             ),
-                            cursorBrush = SolidColor(modelAccent),
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.onBackground),
                             maxLines = 6,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -234,9 +239,9 @@ fun ChatComposer(
                                 Box(modifier = Modifier.fillMaxWidth()) {
                                     if (text.isEmpty()) {
                                         Text(
-                                            text = "Ask ${settings.model.shortName} anything…",
+                                            text = "Ask Onyx",
                                             style = MaterialTheme.typography.bodyLarge,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.68f)
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
                                         )
                                     }
                                     innerTextField()
@@ -251,7 +256,8 @@ fun ChatComposer(
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.weight(1f, fill = false)
                             ) {
                                 IconButton(
                                     onClick = {
@@ -259,7 +265,7 @@ fun ChatComposer(
                                         onOpenAttachSheet()
                                     },
                                     modifier = Modifier
-                                        .size(38.dp)
+                                        .size(40.dp)
                                         .testTag("attach_media_button")
                                 ) {
                                     Icon(
@@ -276,7 +282,7 @@ fun ChatComposer(
                                         onStartRecording()
                                     },
                                     modifier = Modifier
-                                        .size(38.dp)
+                                        .size(40.dp)
                                         .testTag("record_audio_button")
                                 ) {
                                     Icon(
@@ -287,31 +293,56 @@ fun ChatComposer(
                                     )
                                 }
 
-                                // One-tap Thinking Level quick-cycle chip
+                                // Thumb-zone Model & Thinking selector chip (opens clean Google-style sheet)
                                 Surface(
                                     shape = RoundedCornerShape(999.dp),
-                                    color = onyxColors.thinkingContainer.copy(alpha = 0.7f),
-                                    border = BorderStroke(1.dp, onyxColors.thinkingAccent.copy(alpha = 0.35f)),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    border = BorderStroke(1.dp, onyxColors.hairlineSubtle),
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(999.dp))
                                         .clickable {
                                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            onCycleThinking()
+                                            onOpenModelConfig()
                                         }
-                                        .testTag("quick_cycle_thinking_chip")
+                                        .testTag("composer_model_thinking_chip")
                                 ) {
-                                    Text(
-                                        text = "Think: ${settings.thinkingLevel.shortLabel}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = onyxColors.thinkingAccent,
-                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
-                                    )
+                                    Row(
+                                        modifier = Modifier.padding(start = 10.dp, end = 7.dp, top = 6.dp, bottom = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(6.dp)
+                                                .clip(CircleShape)
+                                                .background(modelAccent)
+                                        )
+                                        Text(
+                                            text = if (settings.thinkingLevel != ThinkingLevelOption.OFF) {
+                                                "${settings.model.shortName} · ${settings.thinkingLevel.displayName}"
+                                            } else {
+                                                settings.model.shortName
+                                            },
+                                            fontFamily = PlusJakartaSansFamily,
+                                            fontWeight = FontWeight.Medium,
+                                            fontSize = 12.5.sp,
+                                            color = MaterialTheme.colorScheme.onBackground,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Icon(
+                                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                                            contentDescription = "Select model and thinking level",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
                                 }
 
-                                // One-tap Media Resolution quick-cycle chip
+                                // Compact Media Resolution quick-cycle pill
                                 Surface(
                                     shape = RoundedCornerShape(999.dp),
-                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    color = Color.Transparent,
                                     border = BorderStroke(1.dp, onyxColors.hairlineSubtle),
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(999.dp))
@@ -324,13 +355,13 @@ fun ChatComposer(
                                     Text(
                                         text = settings.mediaResolution.shortLabel,
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
                                     )
                                 }
                             }
 
-                            // Primary Send / Stop Orb with spring bounce + optional length counter
+                            // Primary Send / Stop Orb
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -370,7 +401,11 @@ fun ChatComposer(
                                 } else {
                                     Surface(
                                         shape = CircleShape,
-                                        color = if (canSend) modelAccent else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        color = if (canSend) {
+                                            MaterialTheme.colorScheme.onBackground
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceContainerHigh
+                                        },
                                         modifier = Modifier
                                             .size(42.dp)
                                             .scale(sendOrbScale)
@@ -386,9 +421,9 @@ fun ChatComposer(
                                                 imageVector = Icons.AutoMirrored.Filled.ArrowForward,
                                                 contentDescription = stringResource(R.string.cd_send_message),
                                                 tint = if (canSend) {
-                                                    MaterialTheme.colorScheme.onPrimary
+                                                    MaterialTheme.colorScheme.background
                                                 } else {
-                                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
                                                 },
                                                 modifier = Modifier.size(20.dp)
                                             )
@@ -458,14 +493,14 @@ private fun VoiceRecordingBar(
                         .width(3.dp)
                         .height((6f + level * 22f).dp)
                         .clip(RoundedCornerShape(999.dp))
-                        .background(MaterialTheme.colorScheme.primary)
+                        .background(MaterialTheme.colorScheme.onBackground)
                 )
             }
         }
 
         Surface(
             shape = CircleShape,
-            color = MaterialTheme.colorScheme.primary,
+            color = MaterialTheme.colorScheme.onBackground,
             modifier = Modifier
                 .size(42.dp)
                 .clip(CircleShape)
@@ -476,7 +511,7 @@ private fun VoiceRecordingBar(
                 Icon(
                     imageVector = Icons.Filled.Stop,
                     contentDescription = stringResource(R.string.cd_stop_recording),
-                    tint = MaterialTheme.colorScheme.onPrimary,
+                    tint = MaterialTheme.colorScheme.background,
                     modifier = Modifier.size(20.dp)
                 )
             }
@@ -538,7 +573,7 @@ private fun PendingAttachmentChip(
                                 Icon(
                                     imageVector = Icons.Outlined.Videocam,
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
+                                    tint = MaterialTheme.colorScheme.onBackground,
                                     modifier = Modifier.size(13.dp)
                                 )
                                 Text(
@@ -561,7 +596,7 @@ private fun PendingAttachmentChip(
                     ) {
                         Surface(
                             shape = CircleShape,
-                            color = MaterialTheme.colorScheme.primaryContainer,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
                             modifier = Modifier.size(32.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
@@ -572,7 +607,7 @@ private fun PendingAttachmentChip(
                                     } else {
                                         stringResource(R.string.cd_play_audio)
                                     },
-                                    tint = MaterialTheme.colorScheme.primary,
+                                    tint = MaterialTheme.colorScheme.onBackground,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -608,7 +643,7 @@ private fun PendingAttachmentChip(
                                 Icons.Outlined.Description
                             },
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
+                            tint = MaterialTheme.colorScheme.onBackground,
                             modifier = Modifier.size(20.dp)
                         )
                         Column {
@@ -671,6 +706,7 @@ fun AttachmentPickerSheet(
         sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         contentColor = MaterialTheme.colorScheme.onBackground,
+        scrimColor = MaterialTheme.colorScheme.background.copy(alpha = 0.72f),
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
     ) {
         Column(
@@ -678,12 +714,13 @@ fun AttachmentPickerSheet(
                 .fillMaxWidth()
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                text = "Attach Multimodal Context",
+                text = "Add to chat",
                 style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onBackground
+                color = MaterialTheme.colorScheme.onBackground,
+                modifier = Modifier.padding(horizontal = 4.dp)
             )
 
             Row(
@@ -722,7 +759,7 @@ fun AttachmentPickerSheet(
             ) {
                 AttachTile(
                     icon = Icons.Filled.Mic,
-                    title = "Record Voice",
+                    title = "Record voice",
                     subtitle = "Live AAC clip",
                     onClick = {
                         onDismiss()
@@ -734,7 +771,7 @@ fun AttachmentPickerSheet(
                 )
                 AttachTile(
                     icon = Icons.Outlined.AudioFile,
-                    title = "Audio File",
+                    title = "Audio file",
                     subtitle = "MP3, WAV, M4A",
                     onClick = {
                         onDismiss()
@@ -766,20 +803,20 @@ fun AttachmentPickerSheet(
                 ) {
                     Surface(
                         shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
                         modifier = Modifier.size(42.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Outlined.Code,
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary
+                                tint = MaterialTheme.colorScheme.onBackground
                             )
                         }
                     }
                     Column {
                         Text(
-                            text = "Code, Text & PDF Documents",
+                            text = "Code, text & PDF documents",
                             style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.onBackground
                         )
@@ -820,14 +857,14 @@ private fun AttachTile(
         ) {
             Surface(
                 shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.primaryContainer,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 modifier = Modifier.size(38.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = icon,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
+                        tint = MaterialTheme.colorScheme.onBackground,
                         modifier = Modifier.size(20.dp)
                     )
                 }
