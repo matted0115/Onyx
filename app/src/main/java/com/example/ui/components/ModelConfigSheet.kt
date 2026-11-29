@@ -253,6 +253,7 @@ fun ModelConfigBottomSheet(
                     ) {
                         ThinkingLevelOption.entries.forEach { level ->
                             val selected = settings.thinkingLevel == level
+                            val dotCount = level.ordinal + 1
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
                                 color = if (selected) {
@@ -261,7 +262,7 @@ fun ModelConfigBottomSheet(
                                     Color.Transparent
                                 },
                                 border = if (selected) {
-                                    BorderStroke(1.dp, onyxColors.thinkingAccent.copy(alpha = 0.45f))
+                                    BorderStroke(1.dp, onyxColors.thinkingAccent.copy(alpha = 0.5f))
                                 } else {
                                     null
                                 },
@@ -274,19 +275,40 @@ fun ModelConfigBottomSheet(
                                     }
                                     .testTag("thinking_option_${level.key}")
                             ) {
-                                Text(
-                                    text = level.displayName,
-                                    fontFamily = PlusJakartaSansFamily,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                    fontSize = 14.sp,
-                                    color = if (selected) {
-                                        onyxColors.thinkingAccent
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    textAlign = TextAlign.Center,
-                                    modifier = Modifier.padding(vertical = 11.dp)
-                                )
+                                Row(
+                                    modifier = Modifier.padding(vertical = 11.dp, horizontal = 6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = level.displayName,
+                                        fontFamily = PlusJakartaSansFamily,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                        fontSize = 14.sp,
+                                        color = if (selected) {
+                                            onyxColors.thinkingAccent
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        textAlign = TextAlign.Center
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        repeat(3) { idx ->
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(4.dp)
+                                                    .clip(CircleShape)
+                                                    .background(
+                                                        when {
+                                                            idx < dotCount && selected -> onyxColors.thinkingAccent
+                                                            idx < dotCount -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                                                            else -> onyxColors.hairlineStrong.copy(alpha = 0.45f)
+                                                        }
+                                                    )
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

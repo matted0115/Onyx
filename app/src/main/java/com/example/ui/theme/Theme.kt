@@ -15,6 +15,9 @@ import androidx.compose.ui.unit.dp
 data class OnyxExtendedColors(
     val hairlineSubtle: Color = HairlineSubtle,
     val hairlineStrong: Color = HairlineStrong,
+    val hairlineSpecular: Color = HairlineSpecular,
+    val userBubbleTop: Color = UserBubbleTop,
+    val userBubbleBottom: Color = UserBubbleBottom,
     val thinkingAccent: Color = ThinkingAmber,
     val thinkingContainer: Color = ThinkingAmberBg,
     val flashAccent: Color = FlashEmerald,

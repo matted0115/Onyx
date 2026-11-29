@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -26,11 +27,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AddComment
+import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -40,6 +40,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -88,34 +90,40 @@ fun OnyxTopBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 6.dp),
+                .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             if (showDrawerButton) {
                 Box(contentAlignment = Alignment.Center) {
-                    IconButton(
-                        onClick = {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onOpenDrawer()
-                        },
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, onyxColors.hairlineSubtle),
                         modifier = Modifier
-                            .size(48.dp)
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .clickable {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onOpenDrawer()
+                            }
                             .testTag("open_drawer_button")
                     ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Menu,
-                            contentDescription = stringResource(R.string.cd_open_drawer),
-                            tint = MaterialTheme.colorScheme.onBackground,
-                            modifier = Modifier.size(22.dp)
-                        )
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Outlined.Menu,
+                                contentDescription = stringResource(R.string.cd_open_drawer),
+                                tint = MaterialTheme.colorScheme.onBackground,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
                     if (backgroundActiveCount > 0) {
                         PulsingDot(
                             color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
-                                .padding(top = 11.dp, end = 11.dp)
+                                .padding(top = 3.dp, end = 3.dp)
                         )
                     }
                 }
@@ -123,14 +131,22 @@ fun OnyxTopBar(
                 Spacer(modifier = Modifier.width(8.dp))
             }
 
-            // Minimal centered Model + Thinking Trigger Pill
+            // Sculpted Precision Model + Thinking Selector Pill
             Surface(
                 shape = RoundedCornerShape(999.dp),
                 color = MaterialTheme.colorScheme.surfaceContainer,
-                border = BorderStroke(1.dp, onyxColors.hairlineSubtle),
+                border = BorderStroke(
+                    1.dp,
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            onyxColors.hairlineSpecular.copy(alpha = 0.65f),
+                            onyxColors.hairlineSubtle
+                        )
+                    )
+                ),
                 modifier = Modifier
                     .weight(1f, fill = false)
-                    .padding(horizontal = 8.dp)
+                    .padding(horizontal = 10.dp)
                     .clip(RoundedCornerShape(999.dp))
                     .clickable {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -139,71 +155,103 @@ fun OnyxTopBar(
                     .testTag("model_config_pill")
             ) {
                 Row(
-                    modifier = Modifier.padding(start = 14.dp, end = 10.dp, top = 9.dp, bottom = 9.dp),
+                    modifier = Modifier.padding(start = 13.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(7.dp)
-                            .clip(CircleShape)
-                            .background(activeAccent)
-                    )
+                            .size(12.dp)
+                            .drawBehind {
+                                drawCircle(
+                                    color = activeAccent.copy(alpha = 0.22f),
+                                    radius = size.minDimension * 0.52f
+                                )
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.5.dp)
+                                .clip(CircleShape)
+                                .background(activeAccent)
+                        )
+                    }
 
                     Text(
                         text = settings.model.shortName,
                         fontFamily = PlusJakartaSansFamily,
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 14.sp,
+                        letterSpacing = (-0.15).sp,
                         color = MaterialTheme.colorScheme.onBackground,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
 
-                    Text(
-                        text = "·",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                    Box(
+                        modifier = Modifier
+                            .width(1.dp)
+                            .height(13.dp)
+                            .background(onyxColors.hairlineStrong)
                     )
 
-                    Text(
-                        text = settings.thinkingLevel.displayName,
-                        fontFamily = PlusJakartaSansFamily,
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 13.sp,
-                        color = onyxColors.thinkingAccent,
-                        maxLines = 1
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = onyxColors.thinkingContainer
+                    ) {
+                        Text(
+                            text = settings.thinkingLevel.displayName,
+                            fontFamily = PlusJakartaSansFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 11.5.sp,
+                            color = onyxColors.thinkingAccent,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                        )
+                    }
 
                     Icon(
                         imageVector = Icons.Rounded.KeyboardArrowDown,
                         contentDescription = stringResource(R.string.cd_model_settings),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(17.dp)
                     )
                 }
             }
 
-            IconButton(
-                onClick = {
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onNewChat()
+            Surface(
+                shape = CircleShape,
+                color = if (hasMessages) {
+                    MaterialTheme.colorScheme.surfaceContainerLow
+                } else {
+                    Color.Transparent
                 },
-                enabled = hasMessages,
+                border = BorderStroke(
+                    1.dp,
+                    if (hasMessages) onyxColors.hairlineSubtle else onyxColors.hairlineSubtle.copy(alpha = 0.45f)
+                ),
                 modifier = Modifier
-                    .size(48.dp)
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .clickable(enabled = hasMessages) {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onNewChat()
+                    }
                     .testTag("new_chat_button")
             ) {
-                Icon(
-                    imageVector = Icons.Outlined.AddComment,
-                    contentDescription = stringResource(R.string.cd_new_chat),
-                    tint = if (hasMessages) {
-                        MaterialTheme.colorScheme.onBackground
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f)
-                    },
-                    modifier = Modifier.size(21.dp)
-                )
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Outlined.EditNote,
+                        contentDescription = stringResource(R.string.cd_new_chat),
+                        tint = if (hasMessages) {
+                            MaterialTheme.colorScheme.onBackground
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.28f)
+                        },
+                        modifier = Modifier.size(21.dp)
+                    )
+                }
             }
         }
 
@@ -215,13 +263,13 @@ fun OnyxTopBar(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 2.dp),
+                    .padding(horizontal = 16.dp, vertical = 3.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Surface(
                     shape = RoundedCornerShape(999.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    border = BorderStroke(1.dp, onyxColors.hairlineSubtle),
+                    border = BorderStroke(1.dp, onyxColors.hairlineStrong),
                     modifier = Modifier
                         .clip(RoundedCornerShape(999.dp))
                         .clickable(onClick = onOpenDrawer)
@@ -242,6 +290,25 @@ fun OnyxTopBar(
                 }
             }
         }
+
+        // Subtle precision hairline divider when chatting
+        if (hasMessages) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(
+                        Brush.horizontalGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                onyxColors.hairlineSubtle,
+                                onyxColors.hairlineSubtle,
+                                Color.Transparent
+                            )
+                        )
+                    )
+            )
+        }
     }
 }
 
@@ -255,7 +322,7 @@ internal fun PulsingDot(
         initialValue = 0.3f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(800),
+            animation = tween(750),
             repeatMode = RepeatMode.Reverse
         ),
         label = "active_dot_alpha"

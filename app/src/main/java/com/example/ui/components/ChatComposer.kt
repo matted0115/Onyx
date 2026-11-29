@@ -26,7 +26,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Pause
@@ -40,6 +39,7 @@ import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Videocam
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -58,6 +58,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -109,6 +111,7 @@ fun ChatComposer(
 ) {
     val onyxColors = LocalOnyxColors.current
     val haptics = LocalHapticFeedback.current
+    val activeAccent = modelFamilyAccent(settings.model.family, onyxColors)
     val canSend = text.isNotBlank() || attachments.isNotEmpty()
     val hasImageAttachment = remember(attachments) {
         attachments.any { it.type == AttachmentType.IMAGE }
@@ -118,8 +121,9 @@ fun ChatComposer(
     val capsuleBorderColor by animateColorAsState(
         targetValue = when {
             isRecording -> MaterialTheme.colorScheme.error
-            isFocused || canSend -> onyxColors.hairlineStrong
-            else -> onyxColors.hairlineSubtle
+            isFocused -> activeAccent.copy(alpha = 0.52f)
+            canSend -> onyxColors.hairlineSpecular
+            else -> onyxColors.hairlineStrong.copy(alpha = 0.72f)
         },
         label = "composer_border_glow"
     )
@@ -127,7 +131,15 @@ fun ChatComposer(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.background)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        Color.Transparent,
+                        MaterialTheme.colorScheme.background.copy(alpha = 0.92f),
+                        MaterialTheme.colorScheme.background
+                    )
+                )
+            )
             .navigationBarsPadding()
             .imePadding()
             .padding(horizontal = 12.dp, vertical = 8.dp),
@@ -308,13 +320,14 @@ fun ChatComposer(
                                     )
                                 }
 
-                                // One-tap Thinking Level quick-cycle pill (Low -> Medium -> High)
+                                // One-tap Thinking Level quick-cycle pill with visual depth dots (Low -> Medium -> High)
+                                val depthDots = settings.thinkingLevel.ordinal + 1
                                 Surface(
                                     shape = RoundedCornerShape(999.dp),
                                     color = onyxColors.thinkingContainer,
                                     border = BorderStroke(
                                         1.dp,
-                                        onyxColors.thinkingAccent.copy(alpha = 0.35f)
+                                        onyxColors.thinkingAccent.copy(alpha = 0.38f)
                                     ),
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(999.dp))
@@ -327,7 +340,7 @@ fun ChatComposer(
                                     Row(
                                         modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
                                         Icon(
                                             imageVector = Icons.Outlined.Psychology,
@@ -338,11 +351,30 @@ fun ChatComposer(
                                         Text(
                                             text = settings.thinkingLevel.displayName,
                                             fontFamily = PlusJakartaSansFamily,
-                                            fontWeight = FontWeight.Medium,
+                                            fontWeight = FontWeight.SemiBold,
                                             fontSize = 12.5.sp,
                                             color = onyxColors.thinkingAccent,
                                             maxLines = 1
                                         )
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(2.5.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            repeat(3) { idx ->
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(4.dp)
+                                                        .clip(CircleShape)
+                                                        .background(
+                                                            if (idx < depthDots) {
+                                                                onyxColors.thinkingAccent
+                                                            } else {
+                                                                onyxColors.thinkingAccent.copy(alpha = 0.22f)
+                                                            }
+                                                        )
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -354,7 +386,7 @@ fun ChatComposer(
                                     color = MaterialTheme.colorScheme.errorContainer,
                                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.error),
                                     modifier = Modifier
-                                        .size(44.dp)
+                                        .size(42.dp)
                                         .clip(CircleShape)
                                         .clickable {
                                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -367,7 +399,7 @@ fun ChatComposer(
                                             imageVector = Icons.Filled.Stop,
                                             contentDescription = stringResource(R.string.cd_stop_generation),
                                             tint = MaterialTheme.colorScheme.error,
-                                            modifier = Modifier.size(20.dp)
+                                            modifier = Modifier.size(19.dp)
                                         )
                                     }
                                 }
@@ -379,8 +411,13 @@ fun ChatComposer(
                                     } else {
                                         MaterialTheme.colorScheme.surfaceContainerHigh
                                     },
+                                    border = if (!canSend) {
+                                        BorderStroke(1.dp, onyxColors.hairlineSubtle)
+                                    } else {
+                                        null
+                                    },
                                     modifier = Modifier
-                                        .size(44.dp)
+                                        .size(42.dp)
                                         .clip(CircleShape)
                                         .clickable(enabled = canSend) {
                                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -390,14 +427,14 @@ fun ChatComposer(
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(
-                                            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                            imageVector = Icons.Rounded.ArrowUpward,
                                             contentDescription = stringResource(R.string.cd_send_message),
                                             tint = if (canSend) {
                                                 MaterialTheme.colorScheme.background
                                             } else {
                                                 MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.42f)
                                             },
-                                            modifier = Modifier.size(20.dp)
+                                            modifier = Modifier.size(21.dp)
                                         )
                                     }
                                 }

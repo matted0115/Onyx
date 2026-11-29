@@ -58,6 +58,8 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -323,17 +325,34 @@ private fun UserMessageBubble(
 
         if (message.content.isNotBlank()) {
             val bubbleShape = RoundedCornerShape(
-                topStart = 20.dp,
-                topEnd = 20.dp,
-                bottomStart = 20.dp,
+                topStart = 22.dp,
+                topEnd = 22.dp,
+                bottomStart = 22.dp,
                 bottomEnd = 6.dp
             )
             Surface(
                 shape = bubbleShape,
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                color = Color.Transparent,
+                border = BorderStroke(
+                    1.dp,
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            onyxColors.hairlineSpecular.copy(alpha = 0.65f),
+                            onyxColors.hairlineSubtle
+                        )
+                    )
+                ),
                 modifier = Modifier
                     .widthIn(max = 324.dp)
                     .clip(bubbleShape)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                onyxColors.userBubbleTop,
+                                onyxColors.userBubbleBottom
+                            )
+                        )
+                    )
                     .clickable { showPromptActions = !showPromptActions }
             ) {
                 Text(
@@ -450,31 +469,50 @@ private fun AssistantMessageBlock(
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Minimal Editorial Model Metadata Header (zero idle infinite animations!)
+        // Editorial Model Metadata Header (zero idle infinite animations!)
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             if (isGenerating) {
                 PulsingDot(color = modelAccent)
             } else {
+                val dotColor = if (isError) MaterialTheme.colorScheme.error else modelAccent
                 Box(
                     modifier = Modifier
-                        .size(7.dp)
-                        .clip(CircleShape)
-                        .background(if (isError) MaterialTheme.colorScheme.error else modelAccent)
-                )
+                        .size(12.dp)
+                        .drawBehind {
+                            drawCircle(
+                                color = dotColor.copy(alpha = 0.22f),
+                                radius = size.minDimension * 0.52f
+                            )
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.5.dp)
+                            .clip(CircleShape)
+                            .background(dotColor)
+                    )
+                }
             }
             Text(
                 text = modelOption.displayName,
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onBackground
             )
-            Text(
-                text = "· ${thinkingOption.shortLabel}",
-                style = MaterialTheme.typography.labelSmall,
-                color = onyxColors.thinkingAccent
-            )
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = onyxColors.thinkingContainer
+            ) {
+                Text(
+                    text = thinkingOption.shortLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = onyxColors.thinkingAccent,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.5.dp)
+                )
+            }
             if (displayDurationMs > 0L || isGenerating) {
                 val secs = String.format(Locale.US, "%.1fs", displayDurationMs / 1000.0)
                 val wordCount = remember(message.content, isGenerating) {
@@ -482,8 +520,8 @@ private fun AssistantMessageBlock(
                     else message.content.trim().split(WORD_SPLIT_REGEX).size
                 }
                 Text(
-                    text = if (!isGenerating && wordCount > 0) "· $secs · ${wordCount}w" else "· $secs",
-                    style = MaterialTheme.typography.labelSmall,
+                    text = if (!isGenerating && wordCount > 0) "$secs · ${wordCount}w" else secs,
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
                     color = if (isGenerating) modelAccent else MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
