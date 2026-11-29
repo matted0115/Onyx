@@ -105,39 +105,65 @@ jobs:
         env:
           GOOGLE_SERVICES_JSON_RAW: ${{ secrets.GOOGLE_SERVICES_JSON }}
           GOOGLE_SERVICES_JSON_B64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+          GOOGLE_SERVICES_ALT: ${{ secrets.GOOGLE_SERVICES }}
         run: |
-          if [ -n "$GOOGLE_SERVICES_JSON_RAW" ]; then
-            printf '%s\n' "$GOOGLE_SERVICES_JSON_RAW" > app/google-services.json
-            echo "Wrote app/google-services.json from GOOGLE_SERVICES_JSON secret."
-          elif [ -n "$GOOGLE_SERVICES_JSON_B64" ]; then
-            printf '%s' "$GOOGLE_SERVICES_JSON_B64" | tr -d '\r\n' | base64 -d > app/google-services.json
-            echo "Decoded app/google-services.json from GOOGLE_SERVICES_JSON_BASE64 secret."
-          elif [ -f app/google-services.json ]; then
-            echo "Using app/google-services.json committed in repository."
-          else
-            echo "::error::Missing app/google-services.json! Without it, FirebaseApp cannot initialize at runtime."
-            echo "Fix: Either commit app/google-services.json to the repository OR add a GitHub Actions secret named GOOGLE_SERVICES_JSON containing the contents of app/google-services.json."
-            exit 1
-          fi
-
           python3 - <<'PY'
-          import json, sys
-          with open("app/google-services.json", "r", encoding="utf-8") as f:
+          import base64, json, os, sys
+
+          raw_secret = (
+              os.environ.get("GOOGLE_SERVICES_JSON_RAW", "").strip()
+              or os.environ.get("GOOGLE_SERVICES_JSON_B64", "").strip()
+              or os.environ.get("GOOGLE_SERVICES_ALT", "").strip()
+          )
+
+          target_path = "app/google-services.json"
+
+          if raw_secret:
+              text = raw_secret
+              if not text.lstrip().startswith("{"):
+                  try:
+                      cleaned_b64 = "".join(text.split())
+                      text = base64.b64decode(cleaned_b64).decode("utf-8")
+                  except Exception as exc:
+                      sys.exit(f"::error::Could not decode GOOGLE_SERVICES_JSON secret as JSON or Base64: {exc}")
+              try:
+                  parsed = json.loads(text)
+              except Exception as exc:
+                  sys.exit(f"::error::GOOGLE_SERVICES_JSON secret is not valid JSON: {exc}")
+              with open(target_path, "w", encoding="utf-8") as f:
+                  json.dump(parsed, f, indent=2)
+              print("Restored app/google-services.json from GitHub Actions secret.")
+          elif os.path.isfile(target_path):
+              print("Using app/google-services.json committed in repository.")
+          else:
+              print("::error::Missing app/google-services.json! AI Studio excludes google-services.json when pushing to GitHub, and without it FirebaseApp cannot initialize at runtime.")
+              print("Fix (one-time, 30 seconds):")
+              print("  1. Open app/google-services.json in AI Studio (or Firebase Console -> Project Settings -> Android app com.aistudio.onyxchat.vkmrqp).")
+              print("  2. In your GitHub repo, go to Settings -> Secrets and variables -> Actions -> New repository secret.")
+              print("  3. Name: GOOGLE_SERVICES_JSON  |  Value: paste the full JSON contents of app/google-services.json (raw JSON or Base64 both work).")
+              print("  4. Re-run this workflow.")
+              sys.exit(1)
+
+          with open(target_path, "r", encoding="utf-8") as f:
               data = json.load(f)
+
           project_id = data.get("project_info", {}).get("project_id", "")
           if not project_id or project_id == "remixed-project-id":
-              sys.exit("Invalid or placeholder project_id in app/google-services.json")
+              sys.exit("::error::Invalid or placeholder project_id in app/google-services.json")
+
           clients = data.get("client", [])
           matched = [
               c for c in clients
               if c.get("client_info", {}).get("android_client_info", {}).get("package_name") == "com.aistudio.onyxchat.vkmrqp"
           ]
           if not matched:
-              sys.exit("app/google-services.json does not contain a client entry for com.aistudio.onyxchat.vkmrqp")
+              sys.exit("::error::app/google-services.json does not contain a client entry for com.aistudio.onyxchat.vkmrqp")
+
           app_id = matched[0].get("client_info", {}).get("mobilesdk_app_id", "")
           api_keys = matched[0].get("api_key", [])
           if not app_id or not api_keys or not api_keys[0].get("current_key"):
-              sys.exit("app/google-services.json is missing mobilesdk_app_id or current_key")
+              sys.exit("::error::app/google-services.json is missing mobilesdk_app_id or current_key")
+
           print(f"Verified Firebase config for com.aistudio.onyxchat.vkmrqp (project_id={project_id})")
           PY
 
@@ -200,7 +226,7 @@ jobs:
           RELEASE_NOTES="Automated Android 15+ (\`arm64-v8a\`) build for commit \`${GITHUB_SHA::7}\`.
 
           - **Version:** \`${VERSION_TAG}\` (versionCode \`${VERSION_CODE}\`)
-          - **Models:** Gemini 3.8 Flash, Gemini 3.5 Flash-Lite, Gemini 4 Hydrogen, Gemini 4 Neon, Gemini 4 Argon
+          - **Models:** Auto, Gemini 4 Hydrogen, Gemini 4 Neon, Gemini 4 Argon, Gemini 3.8 Flash, Gemini 3.5 Flash-Lite
           - **In-Place Update:** Signed with the persistent keystore for \`com.aistudio.onyxchat.vkmrqp\` — tap **Update** directly without uninstalling previous versions."
 
           if gh release view "$VERSION_TAG" >/dev/null 2>&1; then
