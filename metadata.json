@@ -1,0 +1,6 @@
+{
+  "name": "Onyx",
+  "description": "AMOLED pitch-black multimodal Gemini chat client with model, thinking, and media resolution controls, downloadable code artifacts, and background response generation.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
