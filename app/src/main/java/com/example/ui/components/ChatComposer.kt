@@ -3,6 +3,9 @@ package com.example.ui.components
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -56,7 +59,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -111,16 +117,29 @@ fun ChatComposer(
     val capsuleBorderColor by animateColorAsState(
         targetValue = when {
             isRecording -> MaterialTheme.colorScheme.error
-            isFocused || canSend -> modelAccent.copy(alpha = 0.72f)
+            isFocused || canSend -> modelAccent.copy(alpha = 0.78f)
             else -> onyxColors.hairlineStrong
         },
         label = "composer_border_glow"
+    )
+    val sendOrbScale by animateFloatAsState(
+        targetValue = if (canSend || isGenerating) 1f else 0.92f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+        label = "send_orb_scale"
     )
 
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.background)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        Color.Transparent,
+                        MaterialTheme.colorScheme.background.copy(alpha = 0.92f),
+                        MaterialTheme.colorScheme.background
+                    )
+                )
+            )
             .navigationBarsPadding()
             .imePadding()
             .padding(horizontal = 12.dp, vertical = 8.dp),
@@ -311,54 +330,69 @@ fun ChatComposer(
                                 }
                             }
 
-                            // Primary Send / Stop Button
-                            if (isGenerating && !canSend) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.errorContainer,
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error),
-                                    modifier = Modifier
-                                        .size(42.dp)
-                                        .clip(CircleShape)
-                                        .clickable {
-                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            onStopGeneration()
-                                        }
-                                        .testTag("stop_generation_button")
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Stop,
-                                            contentDescription = stringResource(R.string.cd_stop_generation),
-                                            tint = MaterialTheme.colorScheme.error,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    }
+                            // Primary Send / Stop Orb with spring bounce + optional length counter
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (text.length >= 240) {
+                                    Text(
+                                        text = "${text.length}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                                    )
                                 }
-                            } else {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = if (canSend) modelAccent else MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    modifier = Modifier
-                                        .size(42.dp)
-                                        .clip(CircleShape)
-                                        .clickable(enabled = canSend) {
-                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            onSend()
+
+                                if (isGenerating && !canSend) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.errorContainer,
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error),
+                                        modifier = Modifier
+                                            .size(42.dp)
+                                            .scale(sendOrbScale)
+                                            .clip(CircleShape)
+                                            .clickable {
+                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                onStopGeneration()
+                                            }
+                                            .testTag("stop_generation_button")
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Stop,
+                                                contentDescription = stringResource(R.string.cd_stop_generation),
+                                                tint = MaterialTheme.colorScheme.error,
+                                                modifier = Modifier.size(20.dp)
+                                            )
                                         }
-                                        .testTag("send_message_button")
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                                            contentDescription = stringResource(R.string.cd_send_message),
-                                            tint = if (canSend) {
-                                                MaterialTheme.colorScheme.onPrimary
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                                            },
-                                            modifier = Modifier.size(20.dp)
-                                        )
+                                    }
+                                } else {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = if (canSend) modelAccent else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        modifier = Modifier
+                                            .size(42.dp)
+                                            .scale(sendOrbScale)
+                                            .clip(CircleShape)
+                                            .clickable(enabled = canSend) {
+                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                onSend()
+                                            }
+                                            .testTag("send_message_button")
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                                contentDescription = stringResource(R.string.cd_send_message),
+                                                tint = if (canSend) {
+                                                    MaterialTheme.colorScheme.onPrimary
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                                                },
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }

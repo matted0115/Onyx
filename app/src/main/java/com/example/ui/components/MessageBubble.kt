@@ -32,6 +32,7 @@ import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
@@ -94,6 +95,7 @@ fun MessageItemRow(
     onSaveCodeAs: (MarkdownBlock.CodeBlock) -> Unit,
     onDownloadAllCode: (String) -> Unit,
     onShareResponse: (String) -> Unit,
+    onReusePrompt: (String) -> Unit,
     onRegenerate: (String) -> Unit
 ) {
     if (message.role == "user") {
@@ -101,7 +103,8 @@ fun MessageItemRow(
             message = message,
             audioPlaybackState = audioPlaybackState,
             onOpenImage = onOpenImage,
-            onToggleAudio = onToggleAudio
+            onToggleAudio = onToggleAudio,
+            onReusePrompt = onReusePrompt
         )
     } else {
         AssistantMessageBlock(
@@ -122,9 +125,13 @@ private fun UserMessageBubble(
     message: ChatMessageEntity,
     audioPlaybackState: AudioPlaybackUiState,
     onOpenImage: (String) -> Unit,
-    onToggleAudio: (AttachmentItem) -> Unit
+    onToggleAudio: (AttachmentItem) -> Unit,
+    onReusePrompt: (String) -> Unit
 ) {
     val onyxColors = LocalOnyxColors.current
+    val clipboard = LocalClipboardManager.current
+    val haptics = LocalHapticFeedback.current
+    var showPromptActions by remember(message.id) { mutableStateOf(false) }
     val attachments = remember(message.attachmentsJson) {
         AttachmentJsonCodec.decode(message.attachmentsJson)
     }
@@ -314,7 +321,17 @@ private fun UserMessageBubble(
                 ),
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 border = BorderStroke(1.dp, onyxColors.hairlineStrong),
-                modifier = Modifier.widthIn(max = 320.dp)
+                modifier = Modifier
+                    .widthIn(max = 324.dp)
+                    .clip(
+                        RoundedCornerShape(
+                            topStart = 22.dp,
+                            topEnd = 22.dp,
+                            bottomStart = 22.dp,
+                            bottomEnd = 6.dp
+                        )
+                    )
+                    .clickable { showPromptActions = !showPromptActions }
             ) {
                 Text(
                     text = message.content,
@@ -322,6 +339,34 @@ private fun UserMessageBubble(
                     color = MaterialTheme.colorScheme.onBackground,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
                 )
+            }
+
+            AnimatedVisibility(visible = showPromptActions) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ActionPill(
+                        icon = Icons.Outlined.ContentCopy,
+                        label = "Copy",
+                        highlighted = false,
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            clipboard.setText(AnnotatedString(message.content))
+                            showPromptActions = false
+                        }
+                    )
+                    ActionPill(
+                        icon = Icons.Outlined.Edit,
+                        label = "Reuse",
+                        highlighted = true,
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onReusePrompt(message.content)
+                            showPromptActions = false
+                        }
+                    )
+                }
             }
         }
     }
@@ -416,8 +461,16 @@ private fun AssistantMessageBlock(
             }
             if (message.durationMs > 0L) {
                 val secs = String.format("%.1fs", message.durationMs / 1000.0)
+                val wordCount = remember(message.content) {
+                    if (message.content.isBlank()) 0
+                    else message.content.trim().split(Regex("\\s+")).size
+                }
                 Text(
-                    text = if (isGenerating) "· $secs…" else "· $secs",
+                    text = when {
+                        isGenerating -> "· $secs…"
+                        wordCount > 0 -> "· $secs · ${wordCount}w"
+                        else -> "· $secs"
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     color = if (isGenerating) modelAccent else MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -511,8 +564,9 @@ private fun AssistantMessageBlock(
 
         // Main Rich Markdown + Downloadable Syntax-Highlighted Code Content
         if (message.content.isNotBlank()) {
+            val renderedMarkdown = if (isGenerating) "${message.content} ▍" else message.content
             OnyxMarkdownContent(
-                markdown = message.content,
+                markdown = renderedMarkdown,
                 showLineNumbers = showLineNumbers,
                 onDownloadCode = onDownloadCode,
                 onSaveCodeAs = onSaveCodeAs

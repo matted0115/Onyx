@@ -308,7 +308,7 @@ fun OnyxApp(
                             settings = settings,
                             onSelectModel = viewModel::updateModel,
                             onStarterSelected = { prompt ->
-                                viewModel.applyStarterPrompt(prompt)
+                                viewModel.sendStarterPrompt(prompt)
                             },
                             onOpenModelConfig = { showModelConfigSheet = true }
                         )
@@ -343,6 +343,7 @@ fun OnyxApp(
                                             Intent.createChooser(sendIntent, "Share Onyx response")
                                         )
                                     },
+                                    onReusePrompt = viewModel::applyStarterPrompt,
                                     onRegenerate = viewModel::regenerateMessage
                                 )
                             }

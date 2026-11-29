@@ -79,12 +79,7 @@ fun EmptyChatCanvas(
         label = "emblem_halo_alpha"
     )
 
-    val featuredModels = listOf(
-        GeminiModelOption.GEMINI_3_8_FLASH,
-        GeminiModelOption.GEMINI_4_HYDROGEN,
-        GeminiModelOption.GEMINI_4_NEON,
-        GeminiModelOption.GEMINI_4_ARGON
-    )
+    val featuredModels = GeminiModelOption.entries
 
     Box(
         modifier = modifier

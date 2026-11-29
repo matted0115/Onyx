@@ -165,6 +165,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         _composerText.value = prompt
     }
 
+    fun sendStarterPrompt(prompt: String) {
+        if (prompt.isBlank()) return
+        _composerText.value = prompt
+        sendMessage()
+    }
+
     fun startNewChat() {
         _currentThreadId.value = UUID.randomUUID().toString()
         _composerText.value = ""
