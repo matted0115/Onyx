@@ -15,16 +15,12 @@ import androidx.compose.ui.unit.dp
 data class OnyxExtendedColors(
     val hairlineSubtle: Color = HairlineSubtle,
     val hairlineStrong: Color = HairlineStrong,
-    val autoAccent: Color = AutoSilver,
-    val autoContainer: Color = AutoSilverBg,
     val thinkingAccent: Color = ThinkingAmber,
     val thinkingContainer: Color = ThinkingAmberBg,
-    val readyAccent: Color = EmeraldReady,
-    val readyContainer: Color = EmeraldBg,
-    val hydrogenAccent: Color = HydrogenElectric,
-    val hydrogenContainer: Color = HydrogenBg,
-    val neonAccent: Color = NeonViolet,
-    val neonContainer: Color = NeonVioletBg,
+    val flashAccent: Color = FlashEmerald,
+    val flashContainer: Color = FlashEmeraldBg,
+    val liteAccent: Color = LiteSky,
+    val liteContainer: Color = LiteSkyBg,
     val argonAccent: Color = ArgonGold,
     val argonContainer: Color = ArgonGoldBg,
     val codeBackground: Color = CodeCardBg,
@@ -34,12 +30,11 @@ data class OnyxExtendedColors(
     val syntaxComment: Color = SyntaxComment,
     val syntaxNumber: Color = SyntaxNumber,
     val syntaxType: Color = SyntaxType,
-    val syntaxFunction: Color = SyntaxFunction,
-    val syntaxOperator: Color = SyntaxOperator,
     val syntaxPlain: Color = SyntaxPlain
 )
 
-val LocalOnyxColors = staticCompositionLocalOf { OnyxExtendedColors() }
+private val DefaultOnyxExtendedColors = OnyxExtendedColors()
+val LocalOnyxColors = staticCompositionLocalOf { DefaultOnyxExtendedColors }
 
 private val OnyxAmoledColorScheme = darkColorScheme(
     primary = GlacialCyan,
@@ -85,7 +80,7 @@ private val OnyxShapes = Shapes(
 fun OnyxTheme(
     content: @Composable () -> Unit
 ) {
-    CompositionLocalProvider(LocalOnyxColors provides OnyxExtendedColors()) {
+    CompositionLocalProvider(LocalOnyxColors provides DefaultOnyxExtendedColors) {
         MaterialTheme(
             colorScheme = OnyxAmoledColorScheme,
             typography = OnyxTypography,

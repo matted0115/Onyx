@@ -1,10 +1,5 @@
 package com.example.ui.components
 
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -53,7 +48,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
@@ -104,14 +98,6 @@ fun ThreadDrawerContent(
     val pinnedThreads = remember(filteredThreads) { filteredThreads.filter { it.isPinned } }
     val recentThreads = remember(filteredThreads) { filteredThreads.filterNot { it.isPinned } }
 
-    val pulseTransition = rememberInfiniteTransition(label = "drawer_pulse")
-    val pulseAlpha by pulseTransition.animateFloat(
-        initialValue = 0.35f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(850), RepeatMode.Reverse),
-        label = "drawer_pulse_alpha"
-    )
-
     Column(
         modifier = modifier
             .fillMaxHeight()
@@ -136,7 +122,7 @@ fun ThreadDrawerContent(
                     color = MaterialTheme.colorScheme.onBackground
                 )
                 Text(
-                    text = "AMOLED Gemini Studio",
+                    text = "Gemini Chat",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -151,13 +137,7 @@ fun ThreadDrawerContent(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(6.dp)
-                                .alpha(pulseAlpha)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primary)
-                        )
+                        PulsingDot(color = MaterialTheme.colorScheme.primary)
                         Text(
                             text = "${activeGeneratingIds.size} Running",
                             style = MaterialTheme.typography.labelSmall,
@@ -168,7 +148,7 @@ fun ThreadDrawerContent(
             }
         }
 
-        // Primary New Chat CTA (crisp monochrome pill)
+        // Primary New Chat CTA
         Surface(
             shape = RoundedCornerShape(999.dp),
             color = MaterialTheme.colorScheme.onBackground,
@@ -288,7 +268,6 @@ fun ThreadDrawerContent(
                             thread = thread,
                             isSelected = thread.id == currentThreadId,
                             isRunning = thread.id in activeGeneratingIds || thread.isGenerating,
-                            pulseAlpha = pulseAlpha,
                             onSelect = { onSelectThread(thread.id) },
                             onPin = { onPinThread(thread) },
                             onRequestRename = {
@@ -316,7 +295,6 @@ fun ThreadDrawerContent(
                             thread = thread,
                             isSelected = thread.id == currentThreadId,
                             isRunning = thread.id in activeGeneratingIds || thread.isGenerating,
-                            pulseAlpha = pulseAlpha,
                             onSelect = { onSelectThread(thread.id) },
                             onPin = { onPinThread(thread) },
                             onRequestRename = {
@@ -345,7 +323,7 @@ fun ThreadDrawerContent(
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
             )
             Text(
-                text = "${threads.size} chat${if (threads.size == 1) "" else "s"} • arm64",
+                text = "${threads.size} chat${if (threads.size == 1) "" else "s"}",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
             )
@@ -423,7 +401,6 @@ private fun ThreadDrawerCard(
     thread: ChatThreadEntity,
     isSelected: Boolean,
     isRunning: Boolean,
-    pulseAlpha: Float,
     onSelect: () -> Unit,
     onPin: () -> Unit,
     onRequestRename: () -> Unit,
@@ -435,20 +412,20 @@ private fun ThreadDrawerCard(
     var menuOpen by remember(thread.id) { mutableStateOf(false) }
 
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(14.dp),
         color = if (isSelected) {
             MaterialTheme.colorScheme.surfaceContainerHigh
         } else {
             MaterialTheme.colorScheme.surfaceContainerLow
         },
-        border = BorderStroke(
-            1.dp,
-            if (isSelected) onyxColors.hairlineStrong
-            else onyxColors.hairlineSubtle.copy(alpha = 0.35f)
-        ),
+        border = if (isSelected) {
+            BorderStroke(1.dp, onyxColors.hairlineStrong)
+        } else {
+            null
+        },
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onSelect)
     ) {
         Row(
@@ -464,13 +441,7 @@ private fun ThreadDrawerCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     if (isRunning) {
-                        Box(
-                            modifier = Modifier
-                                .size(7.dp)
-                                .alpha(pulseAlpha)
-                                .clip(CircleShape)
-                                .background(modelAccent)
-                        )
+                        PulsingDot(color = modelAccent)
                     } else if (thread.isPinned) {
                         Icon(
                             imageVector = Icons.Outlined.PushPin,

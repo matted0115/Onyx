@@ -1,15 +1,14 @@
 package com.example.data.model
 
 import androidx.compose.runtime.Immutable
+import com.google.firebase.ai.type.ThinkingLevel
 import org.json.JSONArray
 import org.json.JSONObject
 
 enum class ModelFamily {
-    AUTO,
-    FREE_FLASH,
-    GEMINI_4_FAST,
-    GEMINI_4_FRONTIER,
-    GEMINI_4_MAX
+    FLASH,
+    LITE,
+    ARGON
 }
 
 enum class GeminiModelOption(
@@ -19,89 +18,42 @@ enum class GeminiModelOption(
     val displayName: String,
     val shortName: String,
     val tierBadge: String,
-    val contextLabel: String,
     val description: String,
     val family: ModelFamily,
-    val supportsThinking: Boolean,
     val isFreeTier: Boolean
 ) {
-    AUTO(
-        modelId = "auto",
-        menuTitle = "Auto",
-        menuSubtitle = "Adapts to your needs",
-        displayName = "Auto",
-        shortName = "Auto",
-        tierBadge = "SMART ROUTING",
-        contextLabel = "1M CTX",
-        description = "Automatically picks the best Gemini model for each prompt and attachment.",
-        family = ModelFamily.AUTO,
-        supportsThinking = true,
-        isFreeTier = true
-    ),
-    GEMINI_4_HYDROGEN(
-        modelId = "gemini-4-hydrogen",
-        menuTitle = "Everyday help",
-        menuSubtitle = "4 Hydrogen",
-        displayName = "Gemini 4 Hydrogen",
-        shortName = "4 Hydrogen",
-        tierBadge = "GEMINI 4 • FAST",
-        contextLabel = "1M CTX",
-        description = "Fast Gemini 4 execution engine built for everyday coding, writing, and multimodal tasks.",
-        family = ModelFamily.GEMINI_4_FAST,
-        supportsThinking = true,
-        isFreeTier = false
-    ),
-    GEMINI_4_NEON(
-        modelId = "gemini-4-neon",
-        menuTitle = "Deeper analysis",
-        menuSubtitle = "4 Neon",
-        displayName = "Gemini 4 Neon",
-        shortName = "4 Neon",
-        tierBadge = "GEMINI 4 • FRONTIER",
-        contextLabel = "1M CTX",
-        description = "Deep frontier Gemini 4 reasoning for complex software architecture, debugging, and analysis.",
-        family = ModelFamily.GEMINI_4_FRONTIER,
-        supportsThinking = true,
-        isFreeTier = false
-    ),
-    GEMINI_4_ARGON(
-        modelId = "gemini-4-argon",
-        menuTitle = "Maximum reasoning",
-        menuSubtitle = "4 Argon",
-        displayName = "Gemini 4 Argon",
-        shortName = "4 Argon",
-        tierBadge = "GEMINI 4 • MAX",
-        contextLabel = "1M CTX",
-        description = "Maximum frontier reasoning depth for advanced math, STEM, and multi-step engineering.",
-        family = ModelFamily.GEMINI_4_MAX,
-        supportsThinking = true,
-        isFreeTier = false
-    ),
     GEMINI_3_8_FLASH(
         modelId = "gemini-3.8-flash",
-        menuTitle = "Free frontier",
-        menuSubtitle = "3.8 Flash",
+        menuTitle = "Gemini 3.8 Flash",
+        menuSubtitle = "Fast frontier · Everyday & multimodal",
         displayName = "Gemini 3.8 Flash",
         shortName = "3.8 Flash",
-        tierBadge = "FREE FRONTIER",
-        contextLabel = "1M CTX",
-        description = "Flagship free frontier model for coding, reasoning, vision, audio, and video.",
-        family = ModelFamily.FREE_FLASH,
-        supportsThinking = true,
+        tierBadge = "FREE",
+        description = "Best all-around model for fast coding, reasoning, vision, audio, and video.",
+        family = ModelFamily.FLASH,
         isFreeTier = true
     ),
     GEMINI_3_5_FLASH_LITE(
         modelId = "gemini-3.5-flash-lite",
-        menuTitle = "Ultra-fast lite",
-        menuSubtitle = "3.5 Flash-Lite",
+        menuTitle = "Gemini 3.5 Flash-Lite",
+        menuSubtitle = "Ultra-fast · Lowest latency",
         displayName = "Gemini 3.5 Flash-Lite",
         shortName = "3.5 Lite",
-        tierBadge = "FREE ULTRA-FAST",
-        contextLabel = "1M CTX",
-        description = "Ultra-low latency everyday multimodal model with high throughput.",
-        family = ModelFamily.FREE_FLASH,
-        supportsThinking = true,
+        tierBadge = "FREE",
+        description = "Instant everyday responses with minimal wait time and high throughput.",
+        family = ModelFamily.LITE,
         isFreeTier = true
+    ),
+    GEMINI_4_ARGON(
+        modelId = "gemini-4-argon",
+        menuTitle = "Gemini 4 Argon",
+        menuSubtitle = "Deepest reasoning · Complex coding & STEM",
+        displayName = "Gemini 4 Argon",
+        shortName = "4 Argon",
+        tierBadge = "BLAZE",
+        description = "Flagship reasoning engine for complex architecture, math, and multi-step engineering.",
+        family = ModelFamily.ARGON,
+        isFreeTier = false
     );
 
     companion object {
@@ -114,43 +66,29 @@ enum class ThinkingLevelOption(
     val key: String,
     val displayName: String,
     val shortLabel: String,
-    val budgetTokens: Int,
-    val description: String
+    val description: String,
+    val sdkLevel: ThinkingLevel
 ) {
-    OFF(
-        key = "off",
-        displayName = "Off",
-        shortLabel = "Off",
-        budgetTokens = 0,
-        description = "Instant, no reasoning"
-    ),
     LOW(
         key = "low",
         displayName = "Low",
         shortLabel = "Low",
-        budgetTokens = 1024,
-        description = "Fast and efficient"
+        description = "Fastest replies with light reasoning",
+        sdkLevel = ThinkingLevel.LOW
     ),
     MEDIUM(
         key = "medium",
         displayName = "Medium",
-        shortLabel = "Medium",
-        budgetTokens = 4096,
-        description = "Balanced depth"
+        shortLabel = "Med",
+        description = "Balanced speed and reasoning depth",
+        sdkLevel = ThinkingLevel.MEDIUM
     ),
     HIGH(
         key = "high",
         displayName = "High",
         shortLabel = "High",
-        budgetTokens = 12288,
-        description = "Extra thorough"
-    ),
-    XHIGH(
-        key = "xhigh",
-        displayName = "Max",
-        shortLabel = "Max",
-        budgetTokens = 24576,
-        description = "Deepest frontier reasoning"
+        description = "Deepest multi-step analysis",
+        sdkLevel = ThinkingLevel.HIGH
     );
 
     fun next(): ThinkingLevelOption {
@@ -159,8 +97,12 @@ enum class ThinkingLevelOption(
     }
 
     companion object {
-        fun fromKey(key: String): ThinkingLevelOption =
-            entries.firstOrNull { it.key == key } ?: MEDIUM
+        fun fromKey(key: String): ThinkingLevelOption = when (key.lowercase()) {
+            "low", "off", "minimal" -> LOW
+            "medium" -> MEDIUM
+            "high", "xhigh", "max" -> HIGH
+            else -> LOW
+        }
     }
 }
 
@@ -171,48 +113,34 @@ enum class MediaResolutionOption(
     val displayName: String,
     val shortLabel: String,
     val maxDimensionPx: Int,
-    val jpegQuality: Int,
-    val description: String
+    val jpegQuality: Int
 ) {
     LOW(
         key = "low",
-        menuTitle = "Low",
-        menuSubtitle = "512px · Fast upload",
-        displayName = "Low (512px)",
-        shortLabel = "512p",
+        menuTitle = "Compact",
+        menuSubtitle = "512px · Fastest upload",
+        displayName = "Compact (512px)",
+        shortLabel = "512px",
         maxDimensionPx = 512,
-        jpegQuality = 78,
-        description = "Fastest upload and minimal tokens for quick visual context."
+        jpegQuality = 78
     ),
     MEDIUM(
         key = "medium",
-        menuTitle = "Medium",
-        menuSubtitle = "1024px · Balanced clarity",
-        displayName = "Medium (1024px)",
-        shortLabel = "1024p",
+        menuTitle = "Balanced",
+        menuSubtitle = "1024px · Crisp & fast",
+        displayName = "Balanced (1024px)",
+        shortLabel = "1024px",
         maxDimensionPx = 1024,
-        jpegQuality = 86,
-        description = "Balanced visual clarity for photos, scenes, and general UI."
+        jpegQuality = 85
     ),
     HIGH(
         key = "high",
-        menuTitle = "High",
-        menuSubtitle = "2048px · Sharp detail",
-        displayName = "High (2048px)",
-        shortLabel = "2048p",
+        menuTitle = "High Detail",
+        menuSubtitle = "2048px · Dense text & code",
+        displayName = "High Detail (2048px)",
+        shortLabel = "2048px",
         maxDimensionPx = 2048,
-        jpegQuality = 92,
-        description = "Sharp detail for code screenshots, dense charts, and fine text."
-    ),
-    ULTRA(
-        key = "ultra",
-        menuTitle = "Ultra",
-        menuSubtitle = "3072px · Maximum fidelity",
-        displayName = "Ultra (3072px)",
-        shortLabel = "3072p",
-        maxDimensionPx = 3072,
-        jpegQuality = 96,
-        description = "Maximum fidelity for architectural schematics and complex documents."
+        jpegQuality = 92
     );
 
     fun next(): MediaResolutionOption {
@@ -221,8 +149,12 @@ enum class MediaResolutionOption(
     }
 
     companion object {
-        fun fromKey(key: String): MediaResolutionOption =
-            entries.firstOrNull { it.key == key } ?: HIGH
+        fun fromKey(key: String): MediaResolutionOption = when (key.lowercase()) {
+            "low" -> LOW
+            "medium" -> MEDIUM
+            "high", "ultra" -> HIGH
+            else -> MEDIUM
+        }
     }
 }
 
@@ -233,23 +165,23 @@ enum class SystemPersonaPreset(
 ) {
     DEFAULT(
         key = "default",
-        displayName = "Onyx Precision",
-        instruction = "You are Onyx, a sharp, accurate, production-grade AI assistant. Format responses clearly with Markdown. Whenever you provide code, always use fenced code blocks with the exact language identifier (e.g. ```kotlin, ```python, ```html, ```json) and include a concise filename comment on the first line when helpful so the user can download and use files directly."
+        displayName = "Onyx",
+        instruction = "You are Onyx, a sharp, accurate, production-grade AI assistant. Format responses cleanly with Markdown. When providing code, use fenced code blocks with the exact language identifier (e.g. ```kotlin, ```python, ```ts) and a concise filename comment on the first line when helpful."
     ),
     ENGINEER(
         key = "engineer",
-        displayName = "Principal Engineer",
-        instruction = "You are a Principal Software Engineer. Deliver clean, idiomatic, production-ready code with zero hand-waving. Always label fenced code blocks with exact language identifiers and realistic filenames on line 1. Prioritize correctness, edge cases, performance, and clarity."
+        displayName = "Engineer",
+        instruction = "You are a Principal Software Engineer. Deliver clean, idiomatic, production-ready code with zero hand-waving. Label fenced code blocks with exact language identifiers and realistic filenames on line 1. Prioritize correctness, edge cases, and clarity."
     ),
     CONCISE(
         key = "concise",
-        displayName = "Direct & Concise",
+        displayName = "Concise",
         instruction = "Be direct, crisp, and high-signal. Avoid filler or preamble. Use tight bullet points and clean fenced code blocks with exact language tags."
     ),
     ANALYST(
         key = "analyst",
-        displayName = "Multimodal Analyst",
-        instruction = "Analyze images, audio, video, and documents with forensic accuracy. Cite timestamps for audio/video, transcribe key speech accurately, and structure findings clearly with Markdown headings and tables."
+        displayName = "Analyst",
+        instruction = "Analyze images, audio, video, and documents with precision. Cite timestamps for audio/video, transcribe key speech accurately, and structure findings clearly with Markdown headings and tables."
     ),
     CUSTOM(
         key = "custom",
@@ -266,8 +198,8 @@ enum class SystemPersonaPreset(
 @Immutable
 data class ChatSettings(
     val model: GeminiModelOption = GeminiModelOption.GEMINI_3_8_FLASH,
-    val thinkingLevel: ThinkingLevelOption = ThinkingLevelOption.MEDIUM,
-    val mediaResolution: MediaResolutionOption = MediaResolutionOption.HIGH,
+    val thinkingLevel: ThinkingLevelOption = ThinkingLevelOption.LOW,
+    val mediaResolution: MediaResolutionOption = MediaResolutionOption.MEDIUM,
     val temperature: Float = 0.7f,
     val maxOutputTokens: Int = 8192,
     val personaPreset: SystemPersonaPreset = SystemPersonaPreset.DEFAULT,

@@ -12,8 +12,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
+import androidx.compose.runtime.Immutable
+
 private const val TAG = "AudioPlayback"
 
+@Immutable
 data class AudioPlaybackUiState(
     val activeId: String? = null,
     val isPlaying: Boolean = false,

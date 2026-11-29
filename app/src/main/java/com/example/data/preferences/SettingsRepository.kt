@@ -40,10 +40,10 @@ class SettingsRepository(private val context: Context) {
                 prefs[Keys.MODEL_ID] ?: GeminiModelOption.GEMINI_3_8_FLASH.modelId
             ),
             thinkingLevel = ThinkingLevelOption.fromKey(
-                prefs[Keys.THINKING_LEVEL] ?: ThinkingLevelOption.MEDIUM.key
+                prefs[Keys.THINKING_LEVEL] ?: ThinkingLevelOption.LOW.key
             ),
             mediaResolution = MediaResolutionOption.fromKey(
-                prefs[Keys.MEDIA_RESOLUTION] ?: MediaResolutionOption.HIGH.key
+                prefs[Keys.MEDIA_RESOLUTION] ?: MediaResolutionOption.MEDIUM.key
             ),
             temperature = prefs[Keys.TEMPERATURE] ?: 0.7f,
             maxOutputTokens = prefs[Keys.MAX_OUTPUT_TOKENS] ?: 8192,

@@ -3,9 +3,6 @@ package com.example.ui.components
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -60,10 +57,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -84,7 +78,6 @@ import com.example.data.media.formatFileSize
 import com.example.data.model.AttachmentItem
 import com.example.data.model.AttachmentType
 import com.example.data.model.ChatSettings
-import com.example.data.model.ThinkingLevelOption
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalOnyxColors
 import com.example.ui.theme.PlusJakartaSansFamily
@@ -117,7 +110,9 @@ fun ChatComposer(
     val onyxColors = LocalOnyxColors.current
     val haptics = LocalHapticFeedback.current
     val canSend = text.isNotBlank() || attachments.isNotEmpty()
-    val isThinkingOn = settings.thinkingLevel != ThinkingLevelOption.OFF
+    val hasImageAttachment = remember(attachments) {
+        attachments.any { it.type == AttachmentType.IMAGE }
+    }
     var isFocused by remember { mutableStateOf(false) }
 
     val capsuleBorderColor by animateColorAsState(
@@ -128,24 +123,11 @@ fun ChatComposer(
         },
         label = "composer_border_glow"
     )
-    val sendOrbScale by animateFloatAsState(
-        targetValue = if (canSend || isGenerating) 1f else 0.92f,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
-        label = "send_orb_scale"
-    )
 
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        Color.Transparent,
-                        MaterialTheme.colorScheme.background.copy(alpha = 0.94f),
-                        MaterialTheme.colorScheme.background
-                    )
-                )
-            )
+            .background(MaterialTheme.colorScheme.background)
             .navigationBarsPadding()
             .imePadding()
             .padding(horizontal = 12.dp, vertical = 8.dp),
@@ -165,6 +147,38 @@ fun ChatComposer(
                         onToggleAudio = { onToggleAudioPlayback(item) },
                         onRemove = { onRemoveAttachment(item.id) }
                     )
+                }
+                if (hasImageAttachment) {
+                    item(key = "image_res_chip") {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            border = BorderStroke(1.dp, onyxColors.hairlineSubtle),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onCycleMediaResolution()
+                                }
+                                .testTag("quick_cycle_media_chip")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text(
+                                    text = "UPLOAD",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+                                )
+                                Text(
+                                    text = settings.mediaResolution.shortLabel,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onBackground
+                                )
+                            }
+                        }
+                    }
                 }
                 if (isImportingMedia) {
                     item(key = "importing_indicator") {
@@ -197,12 +211,9 @@ fun ChatComposer(
 
         // Main Floating Minimalist Obsidian Capsule
         Surface(
-            shape = RoundedCornerShape(28.dp),
+            shape = RoundedCornerShape(26.dp),
             color = MaterialTheme.colorScheme.surfaceContainer,
-            border = BorderStroke(
-                width = if (isFocused || isRecording) 1.2.dp else 1.dp,
-                color = capsuleBorderColor
-            ),
+            border = BorderStroke(1.dp, capsuleBorderColor),
             modifier = Modifier.fillMaxWidth()
         ) {
             AnimatedContent(
@@ -220,8 +231,8 @@ fun ChatComposer(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 14.dp, end = 8.dp, top = 14.dp, bottom = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                            .padding(start = 14.dp, end = 8.dp, top = 12.dp, bottom = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         BasicTextField(
                             value = text,
@@ -245,7 +256,7 @@ fun ChatComposer(
                                         Text(
                                             text = "Ask Onyx",
                                             style = MaterialTheme.typography.bodyLarge,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
                                         )
                                     }
                                     innerTextField()
@@ -297,21 +308,13 @@ fun ChatComposer(
                                     )
                                 }
 
-                                // One-tap Thinking Level quick-cycle pill (distinct from Top Bar model selector)
+                                // One-tap Thinking Level quick-cycle pill (Low -> Medium -> High)
                                 Surface(
                                     shape = RoundedCornerShape(999.dp),
-                                    color = if (isThinkingOn) {
-                                        onyxColors.thinkingContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.surfaceContainerHigh
-                                    },
+                                    color = onyxColors.thinkingContainer,
                                     border = BorderStroke(
                                         1.dp,
-                                        if (isThinkingOn) {
-                                            onyxColors.thinkingAccent.copy(alpha = 0.45f)
-                                        } else {
-                                            onyxColors.hairlineSubtle
-                                        }
+                                        onyxColors.thinkingAccent.copy(alpha = 0.35f)
                                     ),
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(999.dp))
@@ -322,18 +325,14 @@ fun ChatComposer(
                                         .testTag("quick_cycle_thinking_chip")
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                                     ) {
                                         Icon(
                                             imageVector = Icons.Outlined.Psychology,
                                             contentDescription = "Cycle thinking level",
-                                            tint = if (isThinkingOn) {
-                                                onyxColors.thinkingAccent
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurfaceVariant
-                                            },
+                                            tint = onyxColors.thinkingAccent,
                                             modifier = Modifier.size(15.dp)
                                         )
                                         Text(
@@ -341,105 +340,65 @@ fun ChatComposer(
                                             fontFamily = PlusJakartaSansFamily,
                                             fontWeight = FontWeight.Medium,
                                             fontSize = 12.5.sp,
-                                            color = if (isThinkingOn) {
-                                                onyxColors.thinkingAccent
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurfaceVariant
-                                            },
+                                            color = onyxColors.thinkingAccent,
                                             maxLines = 1
                                         )
                                     }
                                 }
-
-                                // Compact Media Resolution quick-cycle pill
-                                Surface(
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = Color.Transparent,
-                                    border = BorderStroke(1.dp, onyxColors.hairlineSubtle),
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(999.dp))
-                                        .clickable {
-                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            onCycleMediaResolution()
-                                        }
-                                        .testTag("quick_cycle_media_chip")
-                                ) {
-                                    Text(
-                                        text = settings.mediaResolution.shortLabel,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp)
-                                    )
-                                }
                             }
 
                             // Primary Send / Stop Orb
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                if (text.length >= 240) {
-                                    Text(
-                                        text = "${text.length}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-                                    )
-                                }
-
-                                if (isGenerating && !canSend) {
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = MaterialTheme.colorScheme.errorContainer,
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error),
-                                        modifier = Modifier
-                                            .size(44.dp)
-                                            .scale(sendOrbScale)
-                                            .clip(CircleShape)
-                                            .clickable {
-                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                onStopGeneration()
-                                            }
-                                            .testTag("stop_generation_button")
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(
-                                                imageVector = Icons.Filled.Stop,
-                                                contentDescription = stringResource(R.string.cd_stop_generation),
-                                                tint = MaterialTheme.colorScheme.error,
-                                                modifier = Modifier.size(20.dp)
-                                            )
+                            if (isGenerating && !canSend) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.errorContainer,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error),
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(CircleShape)
+                                        .clickable {
+                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            onStopGeneration()
                                         }
+                                        .testTag("stop_generation_button")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Stop,
+                                            contentDescription = stringResource(R.string.cd_stop_generation),
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(20.dp)
+                                        )
                                     }
-                                } else {
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = if (canSend) {
-                                            MaterialTheme.colorScheme.onBackground
-                                        } else {
-                                            MaterialTheme.colorScheme.surfaceContainerHigh
-                                        },
-                                        modifier = Modifier
-                                            .size(44.dp)
-                                            .scale(sendOrbScale)
-                                            .clip(CircleShape)
-                                            .clickable(enabled = canSend) {
-                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                onSend()
-                                            }
-                                            .testTag("send_message_button")
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(
-                                                imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                                                contentDescription = stringResource(R.string.cd_send_message),
-                                                tint = if (canSend) {
-                                                    MaterialTheme.colorScheme.background
-                                                } else {
-                                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
-                                                },
-                                                modifier = Modifier.size(20.dp)
-                                            )
+                                }
+                            } else {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = if (canSend) {
+                                        MaterialTheme.colorScheme.onBackground
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerHigh
+                                    },
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(CircleShape)
+                                        .clickable(enabled = canSend) {
+                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            onSend()
                                         }
+                                        .testTag("send_message_button")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                            contentDescription = stringResource(R.string.cd_send_message),
+                                            tint = if (canSend) {
+                                                MaterialTheme.colorScheme.background
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.42f)
+                                            },
+                                            modifier = Modifier.size(20.dp)
+                                        )
                                     }
                                 }
                             }
@@ -542,7 +501,7 @@ private fun PendingAttachmentChip(
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, onyxColors.hairlineStrong)
+        border = BorderStroke(1.dp, onyxColors.hairlineSubtle)
     ) {
         Box(modifier = Modifier.padding(6.dp)) {
             when (item.type) {
@@ -742,7 +701,7 @@ fun AttachmentPickerSheet(
                 AttachTile(
                     icon = Icons.Outlined.Image,
                     title = "Photos",
-                    subtitle = "High-res vision",
+                    subtitle = "Vision & OCR",
                     onClick = {
                         onDismiss()
                         onPickImages()

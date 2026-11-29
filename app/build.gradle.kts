@@ -17,8 +17,11 @@ android {
     minSdk = 35
     targetSdk = 36
     val ciRunNumber = providers.environmentVariable("GITHUB_RUN_NUMBER").orNull?.toIntOrNull()
-    versionCode = if (ciRunNumber != null) 100 + ciRunNumber else 6
-    versionName = if (ciRunNumber != null) "1.3.$ciRunNumber" else "1.3.0"
+    val monotonicVersionCode = ((System.currentTimeMillis() / 1_000L) - 1_767_225_600L)
+      .toInt()
+      .coerceAtLeast(100_000)
+    versionCode = monotonicVersionCode
+    versionName = if (ciRunNumber != null) "2.0.$ciRunNumber" else "2.0.0"
 
     ndk {
       abiFilters += listOf("arm64-v8a")

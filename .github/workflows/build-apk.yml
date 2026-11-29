@@ -88,11 +88,19 @@ jobs:
             printf '%s' "$DEBUG_KEYSTORE_SECRET" | tr -d '\r\n' | base64 -d > debug.keystore
             echo "Restored persistent debug.keystore from GitHub secret."
           else
-            echo "Generating fallback debug.keystore (commit debug.keystore.base64 for consistent updates)."
-            keytool -genkeypair -v -keystore debug.keystore -storepass android \
-              -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 \
-              -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+            echo "::error::Missing persistent signing keystore (debug.keystore.base64 or secrets.DEBUG_KEYSTORE_BASE64)."
+            echo "Refusing to generate a random certificate because that would break in-place APK updates on devices."
+            echo "Fix: commit debug.keystore.base64 or add the DEBUG_KEYSTORE_BASE64 repository secret."
+            exit 1
           fi
+
+          EXPECTED_SHA1="2F:04:9D:73:DB:7C:F1:E7:C9:B0:1D:AE:DD:30:4B:56:0A:59:3D:5F"
+          ACTUAL_SHA1="$(keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android 2>/dev/null | awk '/SHA1:/ {print $2; exit}')"
+          if [ "$ACTUAL_SHA1" != "$EXPECTED_SHA1" ]; then
+            echo "::error::Signing certificate SHA-1 mismatch! Expected $EXPECTED_SHA1, got ${ACTUAL_SHA1:-<none>}."
+            exit 1
+          fi
+          echo "Verified consistent signing certificate SHA-1: $ACTUAL_SHA1"
 
           if [ -n "$RELEASE_KEYSTORE_SECRET" ] && [ -n "${{ secrets.STORE_PASSWORD }}" ] && [ -n "${{ secrets.KEY_PASSWORD }}" ]; then
             printf '%s' "$RELEASE_KEYSTORE_SECRET" | tr -d '\r\n' | base64 -d > my-upload-key.jks
@@ -201,10 +209,8 @@ jobs:
       - name: Collect Versioned APKs
         run: |
           mkdir -p dist-apks
-          VERSION_TAG="v1.3.${GITHUB_RUN_NUMBER}"
-          VERSION_CODE=$((100 + GITHUB_RUN_NUMBER))
+          VERSION_TAG="v2.0.${GITHUB_RUN_NUMBER}"
           echo "VERSION_TAG=${VERSION_TAG}" >> "$GITHUB_ENV"
-          echo "VERSION_CODE=${VERSION_CODE}" >> "$GITHUB_ENV"
 
           if [ -f app/build/outputs/apk/debug/app-debug.apk ]; then
             cp app/build/outputs/apk/debug/app-debug.apk "dist-apks/Onyx-${VERSION_TAG}-arm64-v8a-debug.apk"
@@ -219,7 +225,7 @@ jobs:
       - name: Upload APK Artifacts
         uses: actions/upload-artifact@v6
         with:
-          name: Onyx-APK-v1.3.${{ github.run_number }}
+          name: Onyx-APK-v2.0.${{ github.run_number }}
           path: dist-apks/*.apk
           retention-days: 30
 
@@ -229,9 +235,9 @@ jobs:
         run: |
           RELEASE_NOTES="Automated Android 15+ (\`arm64-v8a\`) build for commit \`${GITHUB_SHA::7}\`.
 
-          - **Version:** \`${VERSION_TAG}\` (versionCode \`${VERSION_CODE}\`)
-          - **Models:** Auto, Gemini 4 Hydrogen, Gemini 4 Neon, Gemini 4 Argon, Gemini 3.8 Flash, Gemini 3.5 Flash-Lite
-          - **In-Place Update:** Signed with the persistent keystore for \`com.aistudio.onyxchat.vkmrqp\` — tap **Update** directly without uninstalling previous versions."
+          - **Version:** \`${VERSION_TAG}\`
+          - **Models:** Gemini 3.8 Flash, Gemini 3.5 Flash-Lite, Gemini 4 Argon
+          - **In-Place Update:** Signed with the verified persistent keystore for \`com.aistudio.onyxchat.vkmrqp\` and monotonically increasing versionCode — tap **Update** directly without uninstalling previous versions."
 
           if gh release view "$VERSION_TAG" >/dev/null 2>&1; then
             gh release upload "$VERSION_TAG" dist-apks/*.apk --clobber

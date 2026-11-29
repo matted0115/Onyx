@@ -18,10 +18,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -83,24 +85,6 @@ fun OnyxApp(
     val scope = rememberCoroutineScope()
     val onyxColors = LocalOnyxColors.current
 
-    val settings by viewModel.settings.collectAsStateWithLifecycle()
-    val threads by viewModel.threads.collectAsStateWithLifecycle()
-    val currentThreadId by viewModel.currentThreadId.collectAsStateWithLifecycle()
-    val messages by viewModel.currentMessages.collectAsStateWithLifecycle()
-    val currentLiveStream by viewModel.currentLiveStream.collectAsStateWithLifecycle()
-    val composerText by viewModel.composerText.collectAsStateWithLifecycle()
-    val pendingAttachments by viewModel.pendingAttachments.collectAsStateWithLifecycle()
-    val isImportingMedia by viewModel.isImportingMedia.collectAsStateWithLifecycle()
-    val isCurrentGenerating by viewModel.isCurrentThreadGenerating.collectAsStateWithLifecycle()
-    val activeGeneratingIds by viewModel.activeGeneratingThreadIds.collectAsStateWithLifecycle()
-    val otherBgCount by viewModel.otherBackgroundGeneratingCount.collectAsStateWithLifecycle()
-    val isRecording by viewModel.isRecording.collectAsStateWithLifecycle()
-    val recordingElapsedMs by viewModel.recordingElapsedMs.collectAsStateWithLifecycle()
-    val recordingAmplitudes by viewModel.recordingAmplitudes.collectAsStateWithLifecycle()
-    val audioPlaybackState by viewModel.audioPlaybackState.collectAsStateWithLifecycle()
-    val lightboxImagePath by viewModel.lightboxImagePath.collectAsStateWithLifecycle()
-    val pendingSaveAs by viewModel.pendingSaveAs.collectAsStateWithLifecycle()
-
     var showModelConfigSheet by remember { mutableStateOf(false) }
     var showAttachSheet by remember { mutableStateOf(false) }
     var requestedNotificationPermOnce by remember { mutableStateOf(false) }
@@ -160,6 +144,7 @@ fun OnyxApp(
         viewModel.consumeSaveAsResult(uri)
     }
 
+    val pendingSaveAs by viewModel.pendingSaveAs.collectAsStateWithLifecycle()
     LaunchedEffect(pendingSaveAs) {
         pendingSaveAs?.let { req ->
             createDocumentLauncher.launch(req.suggestedFileName)
@@ -184,30 +169,34 @@ fun OnyxApp(
         // Background generation runs regardless; notifications enhance completion alerts.
     }
 
-    fun triggerVoiceRecording() {
-        val granted = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.RECORD_AUDIO
-        ) == PackageManager.PERMISSION_GRANTED
-        if (granted) {
-            viewModel.startVoiceRecording()
-        } else {
-            recordAudioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+    val triggerVoiceRecording = remember(context, viewModel) {
+        {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.RECORD_AUDIO
+            ) == PackageManager.PERMISSION_GRANTED
+            if (granted) {
+                viewModel.startVoiceRecording()
+            } else {
+                recordAudioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            }
         }
     }
 
-    fun sendWithOptionalNotificationPermission() {
-        if (!requestedNotificationPermOnce) {
-            requestedNotificationPermOnce = true
-            val hasNotif = ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.POST_NOTIFICATIONS
-            ) == PackageManager.PERMISSION_GRANTED
-            if (!hasNotif) {
-                notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+    val sendWithOptionalNotificationPermission = remember(context, viewModel) {
+        {
+            if (!requestedNotificationPermOnce) {
+                requestedNotificationPermOnce = true
+                val hasNotif = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) == PackageManager.PERMISSION_GRANTED
+                if (!hasNotif) {
+                    notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
             }
+            viewModel.sendMessage()
         }
-        viewModel.sendMessage()
     }
 
     BackHandler(enabled = drawerState.isOpen) {
@@ -221,195 +210,25 @@ fun OnyxApp(
     ) {
         val isExpandedScreen = maxWidth >= 840.dp
 
-        val mainChatWorkspace: @Composable (Boolean) -> Unit = { showDrawerToggle ->
-            val listState = rememberLazyListState()
-
-            val isNearBottom by remember {
-                derivedStateOf {
-                    val total = listState.layoutInfo.totalItemsCount
-                    if (total == 0) true
-                    else {
-                        val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-                        lastVisible >= total - 2
-                    }
-                }
-            }
-
-            // Smooth auto-follow when new message arrives or tokens stream while near bottom
-            val lastMessageLength = messages.lastOrNull()?.let { it.content.length + it.thoughtProcess.length } ?: 0
-            LaunchedEffect(messages.size, lastMessageLength) {
-                if (messages.isNotEmpty() && isNearBottom) {
-                    listState.scrollToItem(messages.lastIndex)
-                }
-            }
-
-            Scaffold(
-                containerColor = MaterialTheme.colorScheme.background,
-                contentWindowInsets = WindowInsets(0, 0, 0, 0),
-                snackbarHost = {
-                    SnackbarHost(hostState = snackbarHostState) { data ->
-                        Snackbar(
-                            snackbarData = data,
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            contentColor = MaterialTheme.colorScheme.onBackground,
-                            shape = RoundedCornerShape(14.dp)
-                        )
-                    }
-                },
-                topBar = {
-                    OnyxTopBar(
-                        settings = settings,
-                        hasMessages = messages.isNotEmpty(),
-                        backgroundActiveCount = otherBgCount,
-                        showDrawerButton = showDrawerToggle,
-                        onOpenDrawer = { scope.launch { drawerState.open() } },
-                        onOpenModelConfig = { showModelConfigSheet = true },
-                        onNewChat = { viewModel.startNewChat() }
-                    )
-                },
-                bottomBar = {
-                    Box(
-                        modifier = Modifier.fillMaxWidth(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        ChatComposer(
-                            text = composerText,
-                            attachments = pendingAttachments,
-                            settings = settings,
-                            isGenerating = isCurrentGenerating,
-                            isImportingMedia = isImportingMedia,
-                            isRecording = isRecording,
-                            recordingElapsedMs = recordingElapsedMs,
-                            recordingAmplitudes = recordingAmplitudes,
-                            audioPlaybackState = audioPlaybackState,
-                            onTextChange = viewModel::onComposerTextChange,
-                            onOpenAttachSheet = { showAttachSheet = true },
-                            onStartRecording = { triggerVoiceRecording() },
-                            onStopRecording = viewModel::stopVoiceRecordingAndAttach,
-                            onCancelRecording = viewModel::cancelVoiceRecording,
-                            onRemoveAttachment = viewModel::removePendingAttachment,
-                            onToggleAudioPlayback = viewModel::toggleAudioPlayback,
-                            onCycleThinking = viewModel::cycleThinkingLevel,
-                            onCycleMediaResolution = viewModel::cycleMediaResolution,
-                            onSend = { sendWithOptionalNotificationPermission() },
-                            onStopGeneration = viewModel::stopCurrentGeneration,
-                            modifier = Modifier.widthIn(max = 780.dp)
-                        )
-                    }
-                }
-            ) { innerPadding ->
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding),
-                    contentAlignment = Alignment.TopCenter
-                ) {
-                    if (messages.isEmpty()) {
-                        EmptyChatCanvas(
-                            settings = settings,
-                            onStarterSelected = { prompt ->
-                                viewModel.sendStarterPrompt(prompt)
-                            },
-                            onOpenModelConfig = { showModelConfigSheet = true }
-                        )
-                    } else {
-                        LazyColumn(
-                            state = listState,
-                            contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .widthIn(max = 780.dp)
-                        ) {
-                            items(
-                                items = messages,
-                                key = { it.id }
-                            ) { message ->
-                                val startedAt = currentLiveStream
-                                    ?.takeIf { it.messageId == message.id }
-                                    ?.startedAtMs
-                                MessageItemRow(
-                                    message = message,
-                                    liveStreamStartedAtMs = startedAt,
-                                    showLineNumbers = settings.showCodeLineNumbers,
-                                    audioPlaybackState = audioPlaybackState,
-                                    onOpenImage = viewModel::openLightbox,
-                                    onToggleAudio = viewModel::toggleAudioPlayback,
-                                    onDownloadCode = viewModel::downloadCodeBlock,
-                                    onSaveCodeAs = viewModel::requestSaveCodeAs,
-                                    onDownloadAllCode = viewModel::downloadAllCodeFromMarkdown,
-                                    onShareResponse = { textToShare ->
-                                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                                            type = "text/plain"
-                                            putExtra(Intent.EXTRA_TEXT, textToShare)
-                                        }
-                                        context.startActivity(
-                                            Intent.createChooser(sendIntent, "Share Onyx response")
-                                        )
-                                    },
-                                    onReusePrompt = viewModel::applyStarterPrompt,
-                                    onRegenerate = viewModel::regenerateMessage,
-                                    onRetryWithFallbackModel = viewModel::retryWithModel
-                                )
-                            }
-                        }
-
-                        // Floating scroll-to-bottom pill when user scrolls up
-                        AnimatedVisibility(
-                            visible = !isNearBottom && messages.isNotEmpty(),
-                            enter = fadeIn(),
-                            exit = fadeOut(),
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .padding(bottom = 14.dp)
-                        ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                border = BorderStroke(1.dp, onyxColors.hairlineStrong),
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(CircleShape)
-                                    .clickable {
-                                        scope.launch {
-                                            if (messages.isNotEmpty()) {
-                                                listState.animateScrollToItem(messages.lastIndex)
-                                            }
-                                        }
-                                    }
-                                    .testTag("scroll_to_bottom_button")
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.KeyboardArrowDown,
-                                        contentDescription = "Scroll to latest message",
-                                        tint = MaterialTheme.colorScheme.onBackground,
-                                        modifier = Modifier.size(22.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
         if (isExpandedScreen) {
             Row(modifier = Modifier.fillMaxSize()) {
-                ThreadDrawerContent(
-                    threads = threads,
-                    currentThreadId = currentThreadId,
-                    activeGeneratingIds = activeGeneratingIds,
-                    onNewChat = { viewModel.startNewChat() },
-                    onSelectThread = { viewModel.selectThread(it) },
-                    onPinThread = viewModel::togglePinThread,
-                    onRenameThread = viewModel::renameThread,
-                    onDeleteThread = viewModel::deleteThread,
+                ThreadDrawerHost(
+                    viewModel = viewModel,
+                    onAfterAction = null,
                     modifier = Modifier.width(304.dp)
                 )
                 VerticalDivider(color = onyxColors.hairlineSubtle, thickness = 1.dp)
                 Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                    mainChatWorkspace(false)
+                    OnyxWorkspaceScaffold(
+                        viewModel = viewModel,
+                        snackbarHostState = snackbarHostState,
+                        showDrawerToggle = false,
+                        onOpenDrawer = {},
+                        onOpenModelConfig = { showModelConfigSheet = true },
+                        onOpenAttachSheet = { showAttachSheet = true },
+                        onTriggerVoiceRecording = triggerVoiceRecording,
+                        onSend = sendWithOptionalNotificationPermission
+                    )
                 }
             }
         } else {
@@ -422,86 +241,392 @@ fun OnyxApp(
                         windowInsets = WindowInsets(0, 0, 0, 0),
                         modifier = Modifier.width(316.dp)
                     ) {
-                        ThreadDrawerContent(
-                            threads = threads,
-                            currentThreadId = currentThreadId,
-                            activeGeneratingIds = activeGeneratingIds,
-                            onNewChat = {
-                                viewModel.startNewChat()
-                                scope.launch { drawerState.close() }
-                            },
-                            onSelectThread = { id ->
-                                viewModel.selectThread(id)
-                                scope.launch { drawerState.close() }
-                            },
-                            onPinThread = viewModel::togglePinThread,
-                            onRenameThread = viewModel::renameThread,
-                            onDeleteThread = viewModel::deleteThread
+                        ThreadDrawerHost(
+                            viewModel = viewModel,
+                            onAfterAction = { scope.launch { drawerState.close() } }
                         )
                     }
                 }
             ) {
-                mainChatWorkspace(true)
+                OnyxWorkspaceScaffold(
+                    viewModel = viewModel,
+                    snackbarHostState = snackbarHostState,
+                    showDrawerToggle = true,
+                    onOpenDrawer = { scope.launch { drawerState.open() } },
+                    onOpenModelConfig = { showModelConfigSheet = true },
+                    onOpenAttachSheet = { showAttachSheet = true },
+                    onTriggerVoiceRecording = triggerVoiceRecording,
+                    onSend = sendWithOptionalNotificationPermission
+                )
             }
         }
 
-        // Full-screen Image Lightbox
-        lightboxImagePath?.let { path ->
-            ImageLightboxOverlay(
-                filePath = path,
-                onDismiss = viewModel::closeLightbox
+        OnyxOverlaysHost(
+            viewModel = viewModel,
+            showModelConfigSheet = showModelConfigSheet,
+            onDismissModelConfig = { showModelConfigSheet = false },
+            showAttachSheet = showAttachSheet,
+            onDismissAttachSheet = { showAttachSheet = false },
+            onPickImages = {
+                pickImagesLauncher.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                )
+            },
+            onPickVideo = {
+                pickVideoLauncher.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                )
+            },
+            onPickAudioFile = {
+                pickAudioLauncher.launch(arrayOf("audio/*"))
+            },
+            onRecordAudio = triggerVoiceRecording,
+            onPickCodeOrPdf = {
+                pickDocCodeLauncher.launch(
+                    arrayOf(
+                        "application/pdf",
+                        "text/*",
+                        "application/json",
+                        "application/xml",
+                        "application/javascript",
+                        "*/*"
+                    )
+                )
+            }
+        )
+    }
+}
+
+@Composable
+private fun OnyxWorkspaceScaffold(
+    viewModel: ChatViewModel,
+    snackbarHostState: SnackbarHostState,
+    showDrawerToggle: Boolean,
+    onOpenDrawer: () -> Unit,
+    onOpenModelConfig: () -> Unit,
+    onOpenAttachSheet: () -> Unit,
+    onTriggerVoiceRecording: () -> Unit,
+    onSend: () -> Unit
+) {
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        snackbarHost = {
+            SnackbarHost(hostState = snackbarHostState) { data ->
+                Snackbar(
+                    snackbarData = data,
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = MaterialTheme.colorScheme.onBackground,
+                    shape = RoundedCornerShape(14.dp)
+                )
+            }
+        },
+        topBar = {
+            OnyxTopBarHost(
+                viewModel = viewModel,
+                showDrawerToggle = showDrawerToggle,
+                onOpenDrawer = onOpenDrawer,
+                onOpenModelConfig = onOpenModelConfig
+            )
+        },
+        bottomBar = {
+            ChatComposerHost(
+                viewModel = viewModel,
+                onOpenAttachSheet = onOpenAttachSheet,
+                onStartRecording = onTriggerVoiceRecording,
+                onSend = onSend
             )
         }
+    ) { innerPadding ->
+        ChatFeedHost(
+            viewModel = viewModel,
+            onOpenModelConfig = onOpenModelConfig,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+        )
+    }
+}
 
-        // Model & Studio Controls Sheet
-        if (showModelConfigSheet) {
-            ModelConfigBottomSheet(
+@Composable
+private fun OnyxTopBarHost(
+    viewModel: ChatViewModel,
+    showDrawerToggle: Boolean,
+    onOpenDrawer: () -> Unit,
+    onOpenModelConfig: () -> Unit
+) {
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val hasMessages by viewModel.hasMessages.collectAsStateWithLifecycle()
+    val otherBgCount by viewModel.otherBackgroundGeneratingCount.collectAsStateWithLifecycle()
+
+    OnyxTopBar(
+        settings = settings,
+        hasMessages = hasMessages,
+        backgroundActiveCount = otherBgCount,
+        showDrawerButton = showDrawerToggle,
+        onOpenDrawer = onOpenDrawer,
+        onOpenModelConfig = onOpenModelConfig,
+        onNewChat = viewModel::startNewChat
+    )
+}
+
+@Composable
+private fun ChatComposerHost(
+    viewModel: ChatViewModel,
+    onOpenAttachSheet: () -> Unit,
+    onStartRecording: () -> Unit,
+    onSend: () -> Unit
+) {
+    val composerText by viewModel.composerText.collectAsStateWithLifecycle()
+    val pendingAttachments by viewModel.pendingAttachments.collectAsStateWithLifecycle()
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val isCurrentGenerating by viewModel.isCurrentThreadGenerating.collectAsStateWithLifecycle()
+    val isImportingMedia by viewModel.isImportingMedia.collectAsStateWithLifecycle()
+    val isRecording by viewModel.isRecording.collectAsStateWithLifecycle()
+    val recordingElapsedMs by viewModel.recordingElapsedMs.collectAsStateWithLifecycle()
+    val recordingAmplitudes by viewModel.recordingAmplitudes.collectAsStateWithLifecycle()
+    val audioPlaybackState by viewModel.audioPlaybackState.collectAsStateWithLifecycle()
+
+    Box(
+        modifier = Modifier.fillMaxWidth(),
+        contentAlignment = Alignment.Center
+    ) {
+        ChatComposer(
+            text = composerText,
+            attachments = pendingAttachments,
+            settings = settings,
+            isGenerating = isCurrentGenerating,
+            isImportingMedia = isImportingMedia,
+            isRecording = isRecording,
+            recordingElapsedMs = recordingElapsedMs,
+            recordingAmplitudes = recordingAmplitudes,
+            audioPlaybackState = audioPlaybackState,
+            onTextChange = viewModel::onComposerTextChange,
+            onOpenAttachSheet = onOpenAttachSheet,
+            onStartRecording = onStartRecording,
+            onStopRecording = viewModel::stopVoiceRecordingAndAttach,
+            onCancelRecording = viewModel::cancelVoiceRecording,
+            onRemoveAttachment = viewModel::removePendingAttachment,
+            onToggleAudioPlayback = viewModel::toggleAudioPlayback,
+            onCycleThinking = viewModel::cycleThinkingLevel,
+            onCycleMediaResolution = viewModel::cycleMediaResolution,
+            onSend = onSend,
+            onStopGeneration = viewModel::stopCurrentGeneration,
+            modifier = Modifier.widthIn(max = 780.dp)
+        )
+    }
+}
+
+@Composable
+private fun ChatFeedHost(
+    viewModel: ChatViewModel,
+    onOpenModelConfig: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val onyxColors = LocalOnyxColors.current
+
+    val messages by viewModel.currentMessages.collectAsStateWithLifecycle()
+    val currentLiveStream by viewModel.currentLiveStream.collectAsStateWithLifecycle()
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val audioPlaybackState by viewModel.audioPlaybackState.collectAsStateWithLifecycle()
+
+    val listState = rememberLazyListState()
+
+    val isNearBottom by remember {
+        derivedStateOf {
+            val total = listState.layoutInfo.totalItemsCount
+            if (total == 0) true
+            else {
+                val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+                lastVisible >= total - 2
+            }
+        }
+    }
+
+    // Smoothly follow the bottom anchor when new messages arrive or tokens stream while near bottom
+    val lastMessageLength = messages.lastOrNull()?.let { it.content.length + it.thoughtProcess.length } ?: 0
+    LaunchedEffect(messages.size, lastMessageLength) {
+        if (messages.isNotEmpty() && isNearBottom) {
+            listState.scrollToItem(messages.size)
+        }
+    }
+
+    val onShareResponse = remember(context) {
+        { textToShare: String ->
+            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TEXT, textToShare)
+            }
+            context.startActivity(
+                Intent.createChooser(sendIntent, "Share Onyx response")
+            )
+        }
+    }
+
+    Box(
+        modifier = modifier,
+        contentAlignment = Alignment.TopCenter
+    ) {
+        if (messages.isEmpty()) {
+            EmptyChatCanvas(
                 settings = settings,
-                onDismiss = { showModelConfigSheet = false },
-                onSelectModel = viewModel::updateModel,
-                onSelectThinking = viewModel::updateThinkingLevel,
-                onSelectMediaResolution = viewModel::updateMediaResolution,
-                onTemperatureChange = viewModel::updateTemperature,
-                onMaxTokensChange = viewModel::updateMaxOutputTokens,
-                onSelectPersona = viewModel::updatePersonaPreset,
-                onCustomPromptChange = viewModel::updateCustomSystemPrompt,
-                onToggleLineNumbers = viewModel::updateShowLineNumbers
+                onStarterSelected = viewModel::sendStarterPrompt,
+                onOpenModelConfig = onOpenModelConfig
             )
-        }
-
-        // Multimodal Attachment Sheet
-        if (showAttachSheet) {
-            AttachmentPickerSheet(
-                onDismiss = { showAttachSheet = false },
-                onPickImages = {
-                    pickImagesLauncher.launch(
-                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                    )
-                },
-                onPickVideo = {
-                    pickVideoLauncher.launch(
-                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
-                    )
-                },
-                onPickAudioFile = {
-                    pickAudioLauncher.launch(arrayOf("audio/*"))
-                },
-                onRecordAudio = {
-                    triggerVoiceRecording()
-                },
-                onPickCodeOrPdf = {
-                    pickDocCodeLauncher.launch(
-                        arrayOf(
-                            "application/pdf",
-                            "text/*",
-                            "application/json",
-                            "application/xml",
-                            "application/javascript",
-                            "*/*"
-                        )
+        } else {
+            LazyColumn(
+                state = listState,
+                contentPadding = PaddingValues(top = 8.dp, bottom = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .widthIn(max = 780.dp)
+            ) {
+                items(
+                    items = messages,
+                    key = { it.id }
+                ) { message ->
+                    val startedAt = currentLiveStream
+                        ?.takeIf { it.messageId == message.id }
+                        ?.startedAtMs
+                    MessageItemRow(
+                        message = message,
+                        liveStreamStartedAtMs = startedAt,
+                        showLineNumbers = settings.showCodeLineNumbers,
+                        audioPlaybackState = audioPlaybackState,
+                        onOpenImage = viewModel::openLightbox,
+                        onToggleAudio = viewModel::toggleAudioPlayback,
+                        onDownloadCode = viewModel::downloadCodeBlock,
+                        onSaveCodeAs = viewModel::requestSaveCodeAs,
+                        onDownloadAllCode = viewModel::downloadAllCodeFromMarkdown,
+                        onShareResponse = onShareResponse,
+                        onReusePrompt = viewModel::applyStarterPrompt,
+                        onRegenerate = viewModel::regenerateMessage,
+                        onRetryWithFallbackModel = viewModel::retryWithModel
                     )
                 }
-            )
+
+                item(key = "bottom_anchor") {
+                    Spacer(modifier = Modifier.height(6.dp))
+                }
+            }
+
+            // Floating scroll-to-bottom pill when user scrolls up
+            AnimatedVisibility(
+                visible = !isNearBottom && messages.isNotEmpty(),
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 14.dp)
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, onyxColors.hairlineStrong),
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .clickable {
+                            scope.launch {
+                                if (messages.isNotEmpty()) {
+                                    listState.animateScrollToItem(messages.size)
+                                }
+                            }
+                        }
+                        .testTag("scroll_to_bottom_button")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Outlined.KeyboardArrowDown,
+                            contentDescription = "Scroll to latest message",
+                            tint = MaterialTheme.colorScheme.onBackground,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+            }
         }
+    }
+}
+
+@Composable
+private fun ThreadDrawerHost(
+    viewModel: ChatViewModel,
+    onAfterAction: (() -> Unit)?,
+    modifier: Modifier = Modifier
+) {
+    val threads by viewModel.threads.collectAsStateWithLifecycle()
+    val currentThreadId by viewModel.currentThreadId.collectAsStateWithLifecycle()
+    val activeGeneratingIds by viewModel.activeGeneratingThreadIds.collectAsStateWithLifecycle()
+
+    ThreadDrawerContent(
+        threads = threads,
+        currentThreadId = currentThreadId,
+        activeGeneratingIds = activeGeneratingIds,
+        onNewChat = {
+            viewModel.startNewChat()
+            onAfterAction?.invoke()
+        },
+        onSelectThread = { id ->
+            viewModel.selectThread(id)
+            onAfterAction?.invoke()
+        },
+        onPinThread = viewModel::togglePinThread,
+        onRenameThread = viewModel::renameThread,
+        onDeleteThread = viewModel::deleteThread,
+        modifier = modifier
+    )
+}
+
+@Composable
+private fun OnyxOverlaysHost(
+    viewModel: ChatViewModel,
+    showModelConfigSheet: Boolean,
+    onDismissModelConfig: () -> Unit,
+    showAttachSheet: Boolean,
+    onDismissAttachSheet: () -> Unit,
+    onPickImages: () -> Unit,
+    onPickVideo: () -> Unit,
+    onPickAudioFile: () -> Unit,
+    onRecordAudio: () -> Unit,
+    onPickCodeOrPdf: () -> Unit
+) {
+    val lightboxImagePath by viewModel.lightboxImagePath.collectAsStateWithLifecycle()
+
+    lightboxImagePath?.let { path ->
+        ImageLightboxOverlay(
+            filePath = path,
+            onDismiss = viewModel::closeLightbox
+        )
+    }
+
+    if (showModelConfigSheet) {
+        val settings by viewModel.settings.collectAsStateWithLifecycle()
+        ModelConfigBottomSheet(
+            settings = settings,
+            onDismiss = onDismissModelConfig,
+            onSelectModel = viewModel::updateModel,
+            onSelectThinking = viewModel::updateThinkingLevel,
+            onSelectMediaResolution = viewModel::updateMediaResolution,
+            onTemperatureChange = viewModel::updateTemperature,
+            onMaxTokensChange = viewModel::updateMaxOutputTokens,
+            onSelectPersona = viewModel::updatePersonaPreset,
+            onCustomPromptChange = viewModel::updateCustomSystemPrompt,
+            onToggleLineNumbers = viewModel::updateShowLineNumbers
+        )
+    }
+
+    if (showAttachSheet) {
+        AttachmentPickerSheet(
+            onDismiss = onDismissAttachSheet,
+            onPickImages = onPickImages,
+            onPickVideo = onPickVideo,
+            onPickAudioFile = onPickAudioFile,
+            onRecordAudio = onRecordAudio,
+            onPickCodeOrPdf = onPickCodeOrPdf
+        )
     }
 }

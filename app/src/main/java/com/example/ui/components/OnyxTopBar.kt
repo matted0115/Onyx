@@ -40,7 +40,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -53,30 +52,15 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.model.ChatSettings
 import com.example.data.model.ModelFamily
-import com.example.data.model.ThinkingLevelOption
 import com.example.ui.theme.LocalOnyxColors
 import com.example.ui.theme.OnyxExtendedColors
 import com.example.ui.theme.PlusJakartaSansFamily
 
-@Composable
 fun modelFamilyAccent(family: ModelFamily, colors: OnyxExtendedColors): Color {
     return when (family) {
-        ModelFamily.AUTO -> colors.autoAccent
-        ModelFamily.FREE_FLASH -> colors.readyAccent
-        ModelFamily.GEMINI_4_FAST -> colors.hydrogenAccent
-        ModelFamily.GEMINI_4_FRONTIER -> colors.neonAccent
-        ModelFamily.GEMINI_4_MAX -> colors.argonAccent
-    }
-}
-
-@Composable
-fun modelFamilyContainer(family: ModelFamily, colors: OnyxExtendedColors): Color {
-    return when (family) {
-        ModelFamily.AUTO -> colors.autoContainer
-        ModelFamily.FREE_FLASH -> colors.readyContainer
-        ModelFamily.GEMINI_4_FAST -> colors.hydrogenContainer
-        ModelFamily.GEMINI_4_FRONTIER -> colors.neonContainer
-        ModelFamily.GEMINI_4_MAX -> colors.argonContainer
+        ModelFamily.FLASH -> colors.flashAccent
+        ModelFamily.LITE -> colors.liteAccent
+        ModelFamily.ARGON -> colors.argonAccent
     }
 }
 
@@ -94,29 +78,11 @@ fun OnyxTopBar(
     val onyxColors = LocalOnyxColors.current
     val haptics = LocalHapticFeedback.current
     val activeAccent = modelFamilyAccent(settings.model.family, onyxColors)
-    val pulseTransition = rememberInfiniteTransition(label = "bg_pulse")
-    val pulseAlpha by pulseTransition.animateFloat(
-        initialValue = 0.35f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(900),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "bg_pulse_alpha"
-    )
 
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        MaterialTheme.colorScheme.background,
-                        MaterialTheme.colorScheme.background,
-                        MaterialTheme.colorScheme.background.copy(alpha = 0.94f)
-                    )
-                )
-            )
+            .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding()
     ) {
         Row(
@@ -141,18 +107,15 @@ fun OnyxTopBar(
                             imageVector = Icons.Outlined.Menu,
                             contentDescription = stringResource(R.string.cd_open_drawer),
                             tint = MaterialTheme.colorScheme.onBackground,
-                            modifier = Modifier.size(23.dp)
+                            modifier = Modifier.size(22.dp)
                         )
                     }
                     if (backgroundActiveCount > 0) {
-                        Box(
+                        PulsingDot(
+                            color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
                                 .padding(top = 11.dp, end = 11.dp)
-                                .size(8.dp)
-                                .alpha(pulseAlpha)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primary)
                         )
                     }
                 }
@@ -160,11 +123,11 @@ fun OnyxTopBar(
                 Spacer(modifier = Modifier.width(8.dp))
             }
 
-            // Sleek centered Model + Thinking Trigger Pill
+            // Minimal centered Model + Thinking Trigger Pill
             Surface(
                 shape = RoundedCornerShape(999.dp),
                 color = MaterialTheme.colorScheme.surfaceContainer,
-                border = BorderStroke(1.dp, onyxColors.hairlineStrong.copy(alpha = 0.8f)),
+                border = BorderStroke(1.dp, onyxColors.hairlineSubtle),
                 modifier = Modifier
                     .weight(1f, fill = false)
                     .padding(horizontal = 8.dp)
@@ -191,33 +154,32 @@ fun OnyxTopBar(
                         text = settings.model.shortName,
                         fontFamily = PlusJakartaSansFamily,
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = 14.5.sp,
+                        fontSize = 14.sp,
                         color = MaterialTheme.colorScheme.onBackground,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
 
-                    if (settings.thinkingLevel != ThinkingLevelOption.OFF) {
-                        Text(
-                            text = "·",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
-                        )
-                        Text(
-                            text = settings.thinkingLevel.displayName,
-                            fontFamily = PlusJakartaSansFamily,
-                            fontWeight = FontWeight.Medium,
-                            fontSize = 13.sp,
-                            color = onyxColors.thinkingAccent,
-                            maxLines = 1
-                        )
-                    }
+                    Text(
+                        text = "·",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                    )
+
+                    Text(
+                        text = settings.thinkingLevel.displayName,
+                        fontFamily = PlusJakartaSansFamily,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 13.sp,
+                        color = onyxColors.thinkingAccent,
+                        maxLines = 1
+                    )
 
                     Icon(
                         imageVector = Icons.Rounded.KeyboardArrowDown,
                         contentDescription = stringResource(R.string.cd_model_settings),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(19.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }
@@ -238,14 +200,13 @@ fun OnyxTopBar(
                     tint = if (hasMessages) {
                         MaterialTheme.colorScheme.onBackground
                     } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f)
                     },
-                    modifier = Modifier.size(22.dp)
+                    modifier = Modifier.size(21.dp)
                 )
             }
         }
 
-        // Contextual banner only when another thread is actively streaming in background
         AnimatedVisibility(
             visible = backgroundActiveCount > 0,
             enter = expandVertically() + fadeIn(),
@@ -260,7 +221,7 @@ fun OnyxTopBar(
                 Surface(
                     shape = RoundedCornerShape(999.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    border = BorderStroke(1.dp, onyxColors.hairlineStrong),
+                    border = BorderStroke(1.dp, onyxColors.hairlineSubtle),
                     modifier = Modifier
                         .clip(RoundedCornerShape(999.dp))
                         .clickable(onClick = onOpenDrawer)
@@ -271,13 +232,7 @@ fun OnyxTopBar(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(7.dp)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(7.dp)
-                                .alpha(pulseAlpha)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primary)
-                        )
+                        PulsingDot(color = MaterialTheme.colorScheme.primary)
                         Text(
                             text = "$backgroundActiveCount background response${if (backgroundActiveCount > 1) "s" else ""} running",
                             style = MaterialTheme.typography.labelSmall,
@@ -288,4 +243,28 @@ fun OnyxTopBar(
             }
         }
     }
+}
+
+@Composable
+internal fun PulsingDot(
+    color: Color,
+    modifier: Modifier = Modifier
+) {
+    val transition = rememberInfiniteTransition(label = "active_dot_pulse")
+    val alpha by transition.animateFloat(
+        initialValue = 0.3f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(800),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "active_dot_alpha"
+    )
+    Box(
+        modifier = modifier
+            .size(7.dp)
+            .alpha(alpha)
+            .clip(CircleShape)
+            .background(color)
+    )
 }

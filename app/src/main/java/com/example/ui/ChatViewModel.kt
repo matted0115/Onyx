@@ -32,8 +32,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -107,8 +109,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 msg.copy(
                     content = stream.answerText,
                     thoughtProcess = stream.thoughtText,
-                    status = MessageStatus.GENERATING.name,
-                    durationMs = System.currentTimeMillis() - stream.startedAtMs
+                    status = MessageStatus.GENERATING.name
                 )
             } else {
                 msg
@@ -119,6 +120,15 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = emptyList()
     )
+
+    val hasMessages: StateFlow<Boolean> = currentMessages
+        .map { it.isNotEmpty() }
+        .distinctUntilChanged()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = false
+        )
 
     val currentLiveStream: StateFlow<LiveStreamState?> = combine(
         coordinator.liveStreams,

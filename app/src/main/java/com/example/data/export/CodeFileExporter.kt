@@ -103,25 +103,26 @@ object CodeFileExporter {
         )
     }
 
+    private val filenameRegex = Regex(
+        """(?:^//|^#|^/\*|^<!--|^--)\s*(?:file(?:name)?\s*[:=]\s*)?([A-Za-z0-9_\-./]+\.[A-Za-z0-9]{1,8})\b"""
+    )
+    private val sanitizeFilenameRegex = Regex("[^A-Za-z0-9._-]")
+    private val classRegex = Regex("""\b(?:class|interface|object|struct|enum\s+class)\s+([A-Z][A-Za-z0-9_]+)""")
+    private val classBasedExtensions = setOf("kt", "java", "swift", "cs", "dart", "scala", "ts", "tsx")
+
     fun suggestFileName(rawLanguage: String, code: String, index: Int = 0): String {
         val spec = resolveSpec(rawLanguage)
         val firstLine = code.lineSequence().firstOrNull()?.trim().orEmpty()
 
-        // Detect filename hints in first-line comments like "// MainActivity.kt", "# app.py", "<!-- index.html -->"
-        val filenameRegex = Regex(
-            """(?:^//|^#|^/\*|^<!--|^--)\s*(?:file(?:name)?\s*[:=]\s*)?([A-Za-z0-9_\-./]+\.[A-Za-z0-9]{1,8})\b"""
-        )
         val hinted = filenameRegex.find(firstLine)?.groupValues?.getOrNull(1)
             ?.substringAfterLast('/')
-            ?.replace(Regex("[^A-Za-z0-9._-]"), "_")
+            ?.replace(sanitizeFilenameRegex, "_")
         if (!hinted.isNullOrBlank()) {
             return hinted
         }
 
-        // Detect class / object / struct name for Kotlin, Java, Swift, C#, Rust, Dart
-        val classRegex = Regex("""\b(?:class|interface|object|struct|enum\s+class)\s+([A-Z][A-Za-z0-9_]+)""")
         val className = classRegex.find(code)?.groupValues?.getOrNull(1)
-        if (!className.isNullOrBlank() && spec.extension in setOf("kt", "java", "swift", "cs", "dart", "scala", "ts", "tsx")) {
+        if (!className.isNullOrBlank() && spec.extension in classBasedExtensions) {
             return "$className.${spec.extension}"
         }
 

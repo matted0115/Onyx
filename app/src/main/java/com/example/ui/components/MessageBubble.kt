@@ -1,11 +1,7 @@
 package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -19,14 +15,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -60,9 +53,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -86,12 +81,14 @@ import com.example.data.model.MessageStatus
 import com.example.data.model.ThinkingLevelOption
 import com.example.ui.markdown.MarkdownBlock
 import com.example.ui.markdown.OnyxMarkdownContent
-import com.example.ui.markdown.extractCodeBlocks
+import com.example.ui.markdown.parseMarkdownBlocks
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalOnyxColors
 import kotlinx.coroutines.delay
 import java.io.File
 import java.util.Locale
+
+private val WORD_SPLIT_REGEX = Regex("\\s+")
 
 @Composable
 fun MessageItemRow(
@@ -170,7 +167,7 @@ private fun UserMessageBubble(
                                 contentDescription = att.displayName,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier
-                                    .size(if (attachments.size == 1) 188.dp else 114.dp)
+                                    .size(if (attachments.size == 1) 184.dp else 110.dp)
                                     .clip(RoundedCornerShape(18.dp))
                                     .clickable { onOpenImage(att.localFilePath) }
                             )
@@ -180,10 +177,10 @@ private fun UserMessageBubble(
                             Surface(
                                 shape = RoundedCornerShape(16.dp),
                                 color = MaterialTheme.colorScheme.surfaceContainer,
-                                border = BorderStroke(1.dp, onyxColors.hairlineStrong)
+                                border = BorderStroke(1.dp, onyxColors.hairlineSubtle)
                             ) {
                                 Box(
-                                    modifier = Modifier.size(width = 180.dp, height = 112.dp),
+                                    modifier = Modifier.size(width = 176.dp, height = 108.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     if (att.thumbnailPath != null) {
@@ -196,7 +193,7 @@ private fun UserMessageBubble(
                                     }
                                     Surface(
                                         shape = RoundedCornerShape(10.dp),
-                                        color = MaterialTheme.colorScheme.background.copy(alpha = 0.8f)
+                                        color = MaterialTheme.colorScheme.background.copy(alpha = 0.82f)
                                     ) {
                                         Row(
                                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
@@ -226,9 +223,9 @@ private fun UserMessageBubble(
                             Surface(
                                 shape = RoundedCornerShape(16.dp),
                                 color = MaterialTheme.colorScheme.surfaceContainer,
-                                border = BorderStroke(1.dp, onyxColors.hairlineStrong),
+                                border = BorderStroke(1.dp, onyxColors.hairlineSubtle),
                                 modifier = Modifier
-                                    .widthIn(min = 210.dp, max = 280.dp)
+                                    .widthIn(min = 210.dp, max = 276.dp)
                                     .clip(RoundedCornerShape(16.dp))
                                     .clickable { onToggleAudio(att) }
                             ) {
@@ -292,7 +289,7 @@ private fun UserMessageBubble(
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
                                 color = MaterialTheme.colorScheme.surfaceContainer,
-                                border = BorderStroke(1.dp, onyxColors.hairlineStrong)
+                                border = BorderStroke(1.dp, onyxColors.hairlineSubtle)
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
@@ -326,17 +323,16 @@ private fun UserMessageBubble(
 
         if (message.content.isNotBlank()) {
             val bubbleShape = RoundedCornerShape(
-                topStart = 22.dp,
-                topEnd = 22.dp,
-                bottomStart = 22.dp,
+                topStart = 20.dp,
+                topEnd = 20.dp,
+                bottomStart = 20.dp,
                 bottomEnd = 6.dp
             )
             Surface(
                 shape = bubbleShape,
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                border = BorderStroke(1.dp, onyxColors.hairlineStrong),
                 modifier = Modifier
-                    .widthIn(max = 328.dp)
+                    .widthIn(max = 324.dp)
                     .clip(bubbleShape)
                     .clickable { showPromptActions = !showPromptActions }
             ) {
@@ -344,14 +340,14 @@ private fun UserMessageBubble(
                     text = message.content,
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onBackground,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp)
                 )
             }
 
             AnimatedVisibility(
                 visible = showPromptActions,
-                enter = expandVertically(tween(160)) + fadeIn(tween(160)),
-                exit = shrinkVertically(tween(140)) + fadeOut(tween(120))
+                enter = expandVertically(tween(150)) + fadeIn(tween(150)),
+                exit = shrinkVertically(tween(130)) + fadeOut(tween(110))
             ) {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -406,9 +402,15 @@ private fun AssistantMessageBlock(
     val thinkingOption = remember(message.thinkingLevel) {
         ThinkingLevelOption.fromKey(message.thinkingLevel)
     }
-    val codeBlocks = remember(message.content) { extractCodeBlocks(message.content) }
 
-    // Live elapsed timer ticker while waiting for first token or actively streaming
+    // Parse Markdown once per message content update
+    val parsedBlocks = remember(message.content) {
+        if (message.content.isBlank()) emptyList() else parseMarkdownBlocks(message.content)
+    }
+    val codeBlockCount = remember(parsedBlocks, isGenerating) {
+        if (isGenerating) 0 else parsedBlocks.count { it is MarkdownBlock.CodeBlock }
+    }
+
     var liveElapsedMs by remember(message.id, isGenerating) {
         mutableLongStateOf(message.durationMs)
     }
@@ -416,7 +418,7 @@ private fun AssistantMessageBlock(
         if (isGenerating && liveStreamStartedAtMs != null) {
             while (true) {
                 liveElapsedMs = (System.currentTimeMillis() - liveStreamStartedAtMs).coerceAtLeast(0L)
-                delay(100L)
+                delay(200L)
             }
         } else {
             liveElapsedMs = message.durationMs
@@ -442,64 +444,45 @@ private fun AssistantMessageBlock(
         }
     }
 
-    val pulseTransition = rememberInfiniteTransition(label = "stream_pulse")
-    val pulseAlpha by pulseTransition.animateFloat(
-        initialValue = 0.3f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(750),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "stream_pulse_alpha"
-    )
-
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Editorial Model Metadata Header
+        // Minimal Editorial Model Metadata Header (zero idle infinite animations!)
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(8.dp)
-                    .alpha(if (isGenerating) pulseAlpha else 1f)
-                    .clip(CircleShape)
-                    .background(
-                        when {
-                            isError -> MaterialTheme.colorScheme.error
-                            else -> modelAccent
-                        }
-                    )
-            )
+            if (isGenerating) {
+                PulsingDot(color = modelAccent)
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(if (isError) MaterialTheme.colorScheme.error else modelAccent)
+                )
+            }
             Text(
                 text = modelOption.displayName,
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onBackground
             )
-            if (thinkingOption != ThinkingLevelOption.OFF) {
-                Text(
-                    text = "· ${thinkingOption.shortLabel}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = onyxColors.thinkingAccent
-                )
-            }
+            Text(
+                text = "· ${thinkingOption.shortLabel}",
+                style = MaterialTheme.typography.labelSmall,
+                color = onyxColors.thinkingAccent
+            )
             if (displayDurationMs > 0L || isGenerating) {
                 val secs = String.format(Locale.US, "%.1fs", displayDurationMs / 1000.0)
-                val wordCount = remember(message.content) {
-                    if (message.content.isBlank()) 0
-                    else message.content.trim().split(Regex("\\s+")).size
+                val wordCount = remember(message.content, isGenerating) {
+                    if (isGenerating || message.content.isBlank()) 0
+                    else message.content.trim().split(WORD_SPLIT_REGEX).size
                 }
                 Text(
-                    text = when {
-                        isGenerating -> "· $secs"
-                        wordCount > 0 -> "· $secs · ${wordCount}w"
-                        else -> "· $secs"
-                    },
+                    text = if (!isGenerating && wordCount > 0) "· $secs · ${wordCount}w" else "· $secs",
                     style = MaterialTheme.typography.labelSmall,
                     color = if (isGenerating) modelAccent else MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -517,122 +500,107 @@ private fun AssistantMessageBlock(
             )
         }
 
-        // Collapsible Thought Process Accordion
+        // Collapsible Thought Process Accordion (drawBehind left accent — zero IntrinsicSize double-measure)
         if (message.thoughtProcess.isNotBlank() || (isGenerating && message.content.isBlank())) {
             val isActivelyThinking = isGenerating && message.content.isBlank()
             val thoughtChevronRotation by animateFloatAsState(
                 targetValue = if (thoughtsExpanded) 180f else 0f,
-                animationSpec = tween(200),
+                animationSpec = tween(180),
                 label = "thought_chevron_rotation"
             )
+            val accentColor = onyxColors.thinkingAccent
             Surface(
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(14.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                 border = BorderStroke(
                     1.dp,
-                    if (isActivelyThinking) onyxColors.thinkingAccent.copy(alpha = 0.45f)
-                    else onyxColors.hairlineSubtle
+                    if (isActivelyThinking) accentColor.copy(alpha = 0.4f) else onyxColors.hairlineSubtle
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(RoundedCornerShape(14.dp))
                     .clickable(enabled = message.thoughtProcess.isNotBlank()) {
                         userToggledThoughts = true
                         thoughtsExpanded = !thoughtsExpanded
                     }
             ) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(IntrinsicSize.Min)
+                        .drawBehind {
+                            if (isActivelyThinking || thoughtsExpanded) {
+                                drawRect(
+                                    color = accentColor.copy(alpha = if (isActivelyThinking) 0.9f else 0.65f),
+                                    topLeft = Offset.Zero,
+                                    size = Size(3.dp.toPx(), size.height)
+                                )
+                            }
+                        }
+                        .padding(start = 14.dp, end = 12.dp, top = 10.dp, bottom = 10.dp)
                 ) {
-                    if (isActivelyThinking || thoughtsExpanded) {
-                        Box(
-                            modifier = Modifier
-                                .width(3.dp)
-                                .fillMaxHeight()
-                                .alpha(if (isActivelyThinking) pulseAlpha else 0.7f)
-                                .background(onyxColors.thinkingAccent)
-                        )
-                    }
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(horizontal = 14.dp, vertical = 11.dp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Psychology,
-                                    contentDescription = null,
-                                    tint = if (isActivelyThinking) {
-                                        onyxColors.thinkingAccent
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    modifier = Modifier
-                                        .size(16.dp)
-                                        .alpha(if (isActivelyThinking) pulseAlpha else 1f)
-                                )
-                                Text(
-                                    text = when {
-                                        isActivelyThinking && message.thoughtProcess.isBlank() ->
-                                            if (thinkingOption == ThinkingLevelOption.OFF) "Generating…" else "Thinking…"
-                                        isActivelyThinking ->
-                                            "Reasoning…"
-                                        else ->
-                                            "Thought process"
-                                    },
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = if (isActivelyThinking) {
-                                        MaterialTheme.colorScheme.onBackground
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    }
-                                )
-                            }
-                            if (message.thoughtProcess.isNotBlank()) {
-                                Icon(
-                                    imageVector = Icons.Rounded.KeyboardArrowDown,
-                                    contentDescription = if (thoughtsExpanded) "Hide thought process" else "Show thought process",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier
-                                        .size(18.dp)
-                                        .rotate(thoughtChevronRotation)
-                                )
-                            }
-                        }
-
-                        AnimatedVisibility(
-                            visible = thoughtsExpanded && message.thoughtProcess.isNotBlank(),
-                            enter = expandVertically(tween(200)) + fadeIn(tween(180)),
-                            exit = shrinkVertically(tween(180)) + fadeOut(tween(120))
-                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Psychology,
+                                contentDescription = null,
+                                tint = if (isActivelyThinking) accentColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
                             Text(
-                                text = message.thoughtProcess,
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    fontFamily = JetBrainsMonoFamily
-                                ),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(top = 10.dp)
+                                text = when {
+                                    isActivelyThinking && message.thoughtProcess.isBlank() -> "Thinking…"
+                                    isActivelyThinking -> "Reasoning…"
+                                    else -> "Thought process"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (isActivelyThinking) {
+                                    MaterialTheme.colorScheme.onBackground
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
                             )
                         }
+                        if (message.thoughtProcess.isNotBlank()) {
+                            Icon(
+                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = if (thoughtsExpanded) "Hide thought process" else "Show thought process",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .rotate(thoughtChevronRotation)
+                            )
+                        }
+                    }
+
+                    AnimatedVisibility(
+                        visible = thoughtsExpanded && message.thoughtProcess.isNotBlank(),
+                        enter = expandVertically(tween(180)) + fadeIn(tween(150)),
+                        exit = shrinkVertically(tween(160)) + fadeOut(tween(110))
+                    ) {
+                        Text(
+                            text = message.thoughtProcess,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontFamily = JetBrainsMonoFamily
+                            ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 8.dp)
+                        )
                     }
                 }
             }
         }
 
         // Main Rich Markdown + Downloadable Syntax-Highlighted Code Content
-        if (message.content.isNotBlank()) {
+        if (parsedBlocks.isNotEmpty()) {
             OnyxMarkdownContent(
-                markdown = message.content,
+                blocks = parsedBlocks,
                 showLineNumbers = showLineNumbers,
                 isStreaming = isGenerating,
                 onDownloadCode = onDownloadCode,
@@ -648,7 +616,7 @@ private fun AssistantMessageBlock(
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.errorContainer,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f)),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("message_error_card")
@@ -732,11 +700,11 @@ private fun AssistantMessageBlock(
                                     Icon(
                                         imageVector = Icons.Outlined.AutoAwesome,
                                         contentDescription = null,
-                                        tint = onyxColors.readyAccent,
+                                        tint = onyxColors.flashAccent,
                                         modifier = Modifier.size(15.dp)
                                     )
                                     Text(
-                                        text = "Try 3.8 Flash",
+                                        text = "Switch to 3.8 Flash",
                                         style = MaterialTheme.typography.labelMedium,
                                         color = MaterialTheme.colorScheme.onBackground
                                     )
@@ -748,7 +716,7 @@ private fun AssistantMessageBlock(
             }
         }
 
-        // Response Action Strip (only when there is actual response content — avoids duplicate Retry/Regenerate)
+        // Response Action Strip
         if (!isGenerating && message.content.isNotBlank()) {
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -766,10 +734,10 @@ private fun AssistantMessageBlock(
                     }
                 )
 
-                if (codeBlocks.size > 1) {
+                if (codeBlockCount > 1) {
                     ActionPill(
                         icon = Icons.Outlined.Download,
-                        label = "Save ${codeBlocks.size} files",
+                        label = "Save $codeBlockCount files",
                         highlighted = true,
                         onClick = {
                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)

@@ -57,6 +57,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.AppCheckMode
@@ -90,9 +91,7 @@ fun ModelConfigBottomSheet(
     val onyxColors = LocalOnyxColors.current
     val haptics = LocalHapticFeedback.current
 
-    var thinkingExpanded by remember { mutableStateOf(true) }
-    var mediaExpanded by remember { mutableStateOf(false) }
-    var studioExpanded by remember { mutableStateOf(false) }
+    var advancedExpanded by remember { mutableStateOf(false) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -122,131 +121,355 @@ fun ModelConfigBottomSheet(
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
-                .padding(bottom = 18.dp)
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // 1. Model Selection List with Family Accent Dots & Tier Micro-Badges
-            GeminiModelOption.entries.forEach { model ->
-                val accent = modelFamilyAccent(model.family, onyxColors)
-                CheckmarkMenuRow(
-                    title = model.menuTitle,
-                    subtitle = model.menuSubtitle,
-                    accentDotColor = accent,
-                    trailingBadge = if (model.isFreeTier) "FREE" else "PRO",
-                    trailingBadgeColor = if (model.isFreeTier) onyxColors.readyAccent else accent,
-                    selected = settings.model == model,
-                    onClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onSelectModel(model)
-                    },
-                    modifier = Modifier.testTag("model_option_${model.modelId}")
+            // 1. Model Picker (Real supported Firebase AI Logic models only)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "MODEL",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                    modifier = Modifier.padding(start = 4.dp)
                 )
-            }
+                GeminiModelOption.entries.forEach { model ->
+                    val accent = modelFamilyAccent(model.family, onyxColors)
+                    val selected = settings.model == model
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (selected) {
+                            MaterialTheme.colorScheme.surfaceContainerHigh
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainer
+                        },
+                        border = BorderStroke(
+                            1.dp,
+                            if (selected) accent.copy(alpha = 0.55f) else onyxColors.hairlineSubtle
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelectModel(model)
+                            }
+                            .testTag("model_option_${model.modelId}")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 13.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier.size(22.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (selected) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = "Selected",
+                                        tint = accent,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(accent.copy(alpha = 0.75f))
+                                    )
+                                }
+                            }
 
-            SheetSectionDivider()
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = model.menuTitle,
+                                    fontFamily = PlusJakartaSansFamily,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    fontSize = 15.5.sp,
+                                    color = MaterialTheme.colorScheme.onBackground
+                                )
+                                Text(
+                                    text = model.menuSubtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
 
-            // 2. Collapsible "Thinking level" Accordion
-            CollapsibleMenuHeader(
-                title = "Thinking level",
-                collapsedSummary = settings.thinkingLevel.displayName,
-                expanded = thinkingExpanded,
-                onToggle = {
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    thinkingExpanded = !thinkingExpanded
-                },
-                modifier = Modifier.testTag("thinking_section_header")
-            )
-
-            AnimatedVisibility(
-                visible = thinkingExpanded,
-                enter = expandVertically(tween(220)) + fadeIn(tween(180)),
-                exit = shrinkVertically(tween(200)) + fadeOut(tween(140))
-            ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    ThinkingLevelOption.entries.forEach { level ->
-                        val budgetLabel = when {
-                            level.budgetTokens <= 0 -> "0"
-                            else -> "${level.budgetTokens / 1024}K"
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = accent.copy(alpha = 0.12f)
+                            ) {
+                                Text(
+                                    text = model.tierBadge,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = accent,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
                         }
-                        CheckmarkMenuRow(
-                            title = level.displayName,
-                            subtitle = level.description,
-                            trailingBadge = budgetLabel,
-                            trailingBadgeColor = if (level == ThinkingLevelOption.OFF) {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            } else {
-                                onyxColors.thinkingAccent
-                            },
-                            selected = settings.thinkingLevel == level,
-                            onClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onSelectThinking(level)
-                            },
-                            modifier = Modifier.testTag("thinking_option_${level.key}")
-                        )
                     }
                 }
             }
 
-            SheetSectionDivider()
+            // 2. Instant Segmented Thinking Level Picker (Low · Medium · High — never Off)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "THINKING LEVEL",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                    )
+                    Text(
+                        text = settings.thinkingLevel.description,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = onyxColors.thinkingAccent
+                    )
+                }
 
-            // 3. Collapsible "Media resolution" Accordion
-            CollapsibleMenuHeader(
-                title = "Media resolution",
-                collapsedSummary = settings.mediaResolution.shortLabel,
-                expanded = mediaExpanded,
-                onToggle = {
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    mediaExpanded = !mediaExpanded
-                },
-                modifier = Modifier.testTag("media_section_header")
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(1.dp, onyxColors.hairlineSubtle),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        ThinkingLevelOption.entries.forEach { level ->
+                            val selected = settings.thinkingLevel == level
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (selected) {
+                                    onyxColors.thinkingContainer
+                                } else {
+                                    Color.Transparent
+                                },
+                                border = if (selected) {
+                                    BorderStroke(1.dp, onyxColors.thinkingAccent.copy(alpha = 0.45f))
+                                } else {
+                                    null
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onSelectThinking(level)
+                                    }
+                                    .testTag("thinking_option_${level.key}")
+                            ) {
+                                Text(
+                                    text = level.displayName,
+                                    fontFamily = PlusJakartaSansFamily,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    fontSize = 14.sp,
+                                    color = if (selected) {
+                                        onyxColors.thinkingAccent
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(vertical = 11.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider(color = onyxColors.hairlineSubtle)
+
+            // 3. Collapsible Preferences (Image upload size, Persona, Temperature, Tokens, Line numbers)
+            val chevronRotation by animateFloatAsState(
+                targetValue = if (advancedExpanded) 180f else 0f,
+                animationSpec = tween(180),
+                label = "prefs_chevron"
             )
-
-            AnimatedVisibility(
-                visible = mediaExpanded,
-                enter = expandVertically(tween(220)) + fadeIn(tween(180)),
-                exit = shrinkVertically(tween(200)) + fadeOut(tween(140))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        advancedExpanded = !advancedExpanded
+                    }
+                    .padding(horizontal = 4.dp, vertical = 8.dp)
+                    .testTag("studio_section_header"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    MediaResolutionOption.entries.forEach { res ->
-                        CheckmarkMenuRow(
-                            title = res.menuTitle,
-                            subtitle = res.menuSubtitle,
-                            selected = settings.mediaResolution == res,
-                            onClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onSelectMediaResolution(res)
-                            },
-                            modifier = Modifier.testTag("media_res_option_${res.key}")
+                Text(
+                    text = "Preferences",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (!advancedExpanded) {
+                        Text(
+                            text = "${settings.personaPreset.displayName} · ${settings.mediaResolution.shortLabel}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+                    Icon(
+                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = if (advancedExpanded) "Collapse preferences" else "Expand preferences",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .size(22.dp)
+                            .rotate(chevronRotation)
+                    )
                 }
             }
 
-            SheetSectionDivider()
-
-            // 4. Collapsible "Studio controls" Accordion
-            CollapsibleMenuHeader(
-                title = "Studio controls",
-                collapsedSummary = settings.personaPreset.displayName,
-                expanded = studioExpanded,
-                onToggle = {
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    studioExpanded = !studioExpanded
-                },
-                modifier = Modifier.testTag("studio_section_header")
-            )
-
             AnimatedVisibility(
-                visible = studioExpanded,
-                enter = expandVertically(tween(220)) + fadeIn(tween(180)),
-                exit = shrinkVertically(tween(200)) + fadeOut(tween(140))
+                visible = advancedExpanded,
+                enter = expandVertically(tween(200)) + fadeIn(tween(160)),
+                exit = shrinkVertically(tween(180)) + fadeOut(tween(120))
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 24.dp, vertical = 10.dp),
+                        .padding(horizontal = 4.dp),
                     verticalArrangement = Arrangement.spacedBy(18.dp)
                 ) {
+                    // Image Upload Resolution
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "Image upload size",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            MediaResolutionOption.entries.forEach { res ->
+                                val selected = settings.mediaResolution == res
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.onBackground
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainer
+                                    },
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (selected) MaterialTheme.colorScheme.onBackground else onyxColors.hairlineSubtle
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onSelectMediaResolution(res)
+                                        }
+                                        .testTag("media_res_option_${res.key}")
+                                ) {
+                                    Text(
+                                        text = res.shortLabel,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (selected) {
+                                            MaterialTheme.colorScheme.background
+                                        } else {
+                                            MaterialTheme.colorScheme.onBackground
+                                        },
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.padding(vertical = 10.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // System Persona
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "Assistant style",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            SystemPersonaPreset.entries.forEach { preset ->
+                                val selected = settings.personaPreset == preset
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.onBackground
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainer
+                                    },
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (selected) MaterialTheme.colorScheme.onBackground else onyxColors.hairlineSubtle
+                                    ),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .clickable {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onSelectPersona(preset)
+                                        }
+                                ) {
+                                    Text(
+                                        text = preset.displayName,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (selected) {
+                                            MaterialTheme.colorScheme.background
+                                        } else {
+                                            MaterialTheme.colorScheme.onBackground
+                                        },
+                                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        if (settings.personaPreset == SystemPersonaPreset.CUSTOM) {
+                            OutlinedTextField(
+                                value = settings.customSystemPrompt,
+                                onValueChange = onCustomPromptChange,
+                                placeholder = {
+                                    Text(
+                                        text = "Define custom system instructions…",
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                },
+                                minLines = 3,
+                                maxLines = 5,
+                                shape = RoundedCornerShape(14.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = MaterialTheme.colorScheme.onBackground,
+                                    unfocusedBorderColor = onyxColors.hairlineStrong,
+                                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+
                     // Temperature Slider
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Row(
@@ -288,15 +511,15 @@ fun ModelConfigBottomSheet(
                             style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.onBackground
                         )
-                        val tokenChoices = listOf(2048, 4096, 8192, 16384, 32768)
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        val tokenChoices = listOf(2048, 4096, 8192, 16384)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             tokenChoices.forEach { count ->
                                 val selected = settings.maxOutputTokens == count
                                 Surface(
-                                    shape = RoundedCornerShape(999.dp),
+                                    shape = RoundedCornerShape(12.dp),
                                     color = if (selected) {
                                         MaterialTheme.colorScheme.onBackground
                                     } else {
@@ -304,14 +527,11 @@ fun ModelConfigBottomSheet(
                                     },
                                     border = BorderStroke(
                                         1.dp,
-                                        if (selected) {
-                                            MaterialTheme.colorScheme.onBackground
-                                        } else {
-                                            onyxColors.hairlineStrong
-                                        }
+                                        if (selected) MaterialTheme.colorScheme.onBackground else onyxColors.hairlineSubtle
                                     ),
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(999.dp))
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(12.dp))
                                         .clickable {
                                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                             onMaxTokensChange(count)
@@ -325,91 +545,17 @@ fun ModelConfigBottomSheet(
                                         } else {
                                             MaterialTheme.colorScheme.onBackground
                                         },
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.padding(vertical = 9.dp)
                                     )
                                 }
                             }
-                        }
-                    }
-
-                    // System Persona
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            text = "System persona",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onBackground
-                        )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            SystemPersonaPreset.entries.forEach { preset ->
-                                val selected = settings.personaPreset == preset
-                                Surface(
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = if (selected) {
-                                        MaterialTheme.colorScheme.onBackground
-                                    } else {
-                                        MaterialTheme.colorScheme.surfaceContainer
-                                    },
-                                    border = BorderStroke(
-                                        1.dp,
-                                        if (selected) {
-                                            MaterialTheme.colorScheme.onBackground
-                                        } else {
-                                            onyxColors.hairlineStrong
-                                        }
-                                    ),
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(999.dp))
-                                        .clickable {
-                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            onSelectPersona(preset)
-                                        }
-                                ) {
-                                    Text(
-                                        text = preset.displayName,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = if (selected) {
-                                            MaterialTheme.colorScheme.background
-                                        } else {
-                                            MaterialTheme.colorScheme.onBackground
-                                        },
-                                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp)
-                                    )
-                                }
-                            }
-                        }
-
-                        if (settings.personaPreset == SystemPersonaPreset.CUSTOM) {
-                            OutlinedTextField(
-                                value = settings.customSystemPrompt,
-                                onValueChange = onCustomPromptChange,
-                                placeholder = {
-                                    Text(
-                                        text = "Define custom system instructions…",
-                                        style = MaterialTheme.typography.bodySmall
-                                    )
-                                },
-                                minLines = 3,
-                                maxLines = 5,
-                                shape = RoundedCornerShape(16.dp),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = MaterialTheme.colorScheme.onBackground,
-                                    unfocusedBorderColor = onyxColors.hairlineStrong,
-                                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer
-                                ),
-                                modifier = Modifier.fillMaxWidth()
-                            )
                         }
                     }
 
                     // Code Line Numbers Toggle
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 2.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -420,7 +566,7 @@ fun ModelConfigBottomSheet(
                                 color = MaterialTheme.colorScheme.onBackground
                             )
                             Text(
-                                text = "Show line gutter in downloadable code blocks",
+                                text = "Show line numbers in code blocks",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -437,176 +583,22 @@ fun ModelConfigBottomSheet(
                             )
                         )
                     }
-
-                    val appCheckLabel = when (activeAppCheckMode) {
-                        AppCheckMode.RECAPTCHA_ENTERPRISE -> "reCAPTCHA"
-                        AppCheckMode.DEBUG_TOKEN -> "Debug"
-                        AppCheckMode.UNINITIALIZED -> "Pending"
-                    }
-                    Text(
-                        text = "Onyx v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) • App Check: $appCheckLabel",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
-                        modifier = Modifier
-                            .align(Alignment.CenterHorizontally)
-                            .padding(top = 4.dp)
-                    )
                 }
             }
-        }
-    }
-}
 
-@Composable
-private fun CheckmarkMenuRow(
-    title: String,
-    subtitle: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    accentDotColor: Color? = null,
-    trailingBadge: String? = null,
-    trailingBadgeColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
-    modifier: Modifier = Modifier
-) {
-    val onyxColors = LocalOnyxColors.current
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .background(
-                if (selected) {
-                    MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.5f)
-                } else {
-                    Color.Transparent
-                }
-            )
-            .clickable(onClick = onClick)
-            .padding(start = 20.dp, end = 22.dp, top = 13.dp, bottom = 13.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(
-            modifier = Modifier.width(38.dp),
-            contentAlignment = Alignment.CenterStart
-        ) {
-            if (selected) {
-                Icon(
-                    imageVector = Icons.Rounded.Check,
-                    contentDescription = "Selected",
-                    tint = MaterialTheme.colorScheme.onBackground,
-                    modifier = Modifier.size(22.dp)
-                )
-            } else if (accentDotColor != null) {
-                Box(
-                    modifier = Modifier
-                        .padding(start = 6.dp)
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(accentDotColor.copy(alpha = 0.78f))
-                )
+            val appCheckLabel = when (activeAppCheckMode) {
+                AppCheckMode.RECAPTCHA_ENTERPRISE -> "reCAPTCHA"
+                AppCheckMode.DEBUG_TOKEN -> "Debug"
+                AppCheckMode.UNINITIALIZED -> "Pending"
             }
-        }
-
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
             Text(
-                text = title,
-                fontFamily = PlusJakartaSansFamily,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                fontSize = 17.sp,
-                lineHeight = 23.sp,
-                color = MaterialTheme.colorScheme.onBackground
-            )
-            Text(
-                text = subtitle,
-                fontFamily = PlusJakartaSansFamily,
-                fontWeight = FontWeight.Normal,
-                fontSize = 13.5.sp,
-                lineHeight = 19.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-
-        if (!trailingBadge.isNullOrBlank()) {
-            Spacer(modifier = Modifier.width(8.dp))
-            Surface(
-                shape = RoundedCornerShape(999.dp),
-                color = trailingBadgeColor.copy(alpha = 0.12f),
-                border = BorderStroke(1.dp, onyxColors.hairlineSubtle)
-            ) {
-                Text(
-                    text = trailingBadge,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = trailingBadgeColor,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun CollapsibleMenuHeader(
-    title: String,
-    collapsedSummary: String,
-    expanded: Boolean,
-    onToggle: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val chevronRotation by animateFloatAsState(
-        targetValue = if (expanded) 180f else 0f,
-        animationSpec = tween(220),
-        label = "accordion_chevron_rotation"
-    )
-
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .clickable(onClick = onToggle)
-            .padding(horizontal = 24.dp, vertical = 16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Text(
-            text = title,
-            fontFamily = PlusJakartaSansFamily,
-            fontWeight = FontWeight.Medium,
-            fontSize = 17.sp,
-            lineHeight = 23.sp,
-            color = MaterialTheme.colorScheme.onBackground
-        )
-
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            if (!expanded && collapsedSummary.isNotBlank()) {
-                Text(
-                    text = collapsedSummary,
-                    fontFamily = PlusJakartaSansFamily,
-                    fontWeight = FontWeight.Normal,
-                    fontSize = 13.5.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Icon(
-                imageVector = Icons.Rounded.KeyboardArrowDown,
-                contentDescription = if (expanded) "Collapse $title" else "Expand $title",
-                tint = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.85f),
+                text = "Onyx v${BuildConfig.VERSION_NAME} • App Check: $appCheckLabel",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
                 modifier = Modifier
-                    .size(24.dp)
-                    .rotate(chevronRotation)
+                    .align(Alignment.CenterHorizontally)
+                    .padding(top = 2.dp)
             )
         }
     }
-}
-
-@Composable
-private fun SheetSectionDivider() {
-    val onyxColors = LocalOnyxColors.current
-    HorizontalDivider(
-        color = onyxColors.hairlineStrong.copy(alpha = 0.72f),
-        thickness = 1.dp,
-        modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)
-    )
 }
