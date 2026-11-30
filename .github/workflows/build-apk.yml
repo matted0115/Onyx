@@ -284,7 +284,7 @@ jobs:
       - name: Collect Versioned APKs
         run: |
           mkdir -p dist-apks
-          VERSION_TAG="v6.0.${GITHUB_RUN_NUMBER}"
+          VERSION_TAG="v7.0.${GITHUB_RUN_NUMBER}"
           echo "VERSION_TAG=${VERSION_TAG}" >> "$GITHUB_ENV"
 
           if [ -f app/build/outputs/apk/debug/app-debug.apk ]; then
@@ -300,7 +300,7 @@ jobs:
       - name: Upload APK Artifacts
         uses: actions/upload-artifact@v6
         with:
-          name: Onyx-APK-v6.0.${{ github.run_number }}
+          name: Onyx-APK-v7.0.${{ github.run_number }}
           path: dist-apks/*.apk
           retention-days: 30
 
@@ -311,10 +311,11 @@ jobs:
           RELEASE_NOTES="Automated Android 15+ (\`arm64-v8a\`) build for commit \`${GITHUB_SHA::7}\`.
 
           - **Version:** \`${VERSION_TAG}\`
-          - **Verified Free-Tier Gemini & Active Sarvam Roster:** Gemini 3.8 Flash, Gemini 4 Hydrogen, Gemini 3.5 Flash-Lite, Gemma 4 31B, Gemini Robotics ER 2, Gemini 3.8 Flash TTS, Sarvam 105B, Sarvam 105B Chat, Sarvam Bulbul v4, and Custom OpenAI-compatible APIs.
-          - **Rock-Steady Thinking & Premium UI:** Fixed Sarvam thinking scroll bounce, upgraded model selector cards with rich capability guides, added a prominent top-right New Chat compose+ button, and kept lag-free code viewing & downloading.
-          - **Bring Your Own Keys (BYOK):** Encrypted on-device with Android Keystore. Zero API keys baked into the APK.
-          - **In-Place Update:** Signed with the persistent keystore for \`com.aistudio.onyxchat.vkmrqp\` and monotonically increasing versionCode."
+          - **Fixed Multi-Turn Chat Memory:** Eliminated SQLite cascade wipe so every prompt, reply, and attachment stays intact and is sent as context in the same conversation.
+          - **Live Markdown & Thinking Rendering:** Formatted headings, code, tables, lists, clickable links/references, and thinking notes render smoothly from the first token.
+          - **Long-Press Prompt Actions & Optional Voice Controls:** Copy, Edit & Resend, Put in Composer, Move to Another Chat, Branch, Share, or Delete any sent prompt, plus optional Auto/Manual language & voice picker for TTS.
+          - **Full Cloudflare Workers AI + Gemini + Sarvam Roster:** Added all 19 Cloudflare Workers AI models (Chat, Vision, Translation, Text-to-Image, Image-to-Image, Text-to-Video, TTS, and STT with live mic recording) alongside verified Gemini and Sarvam AI models.
+          - **Bring Your Own Keys (BYOK) & In-Place Updates:** Encrypted on-device with Android Keystore and signed with the persistent keystore for \`com.aistudio.onyxchat.vkmrqp\`."
 
           if gh release view "$VERSION_TAG" >/dev/null 2>&1; then
             gh release upload "$VERSION_TAG" dist-apks/*.apk --clobber

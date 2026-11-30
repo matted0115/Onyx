@@ -75,6 +75,7 @@ fun ApiKeysSheet(
     apiKeys: ApiKeysConfig,
     onSaveSarvamKey: (String) -> Unit,
     onSaveGeminiKey: (String) -> Unit,
+    onSaveCloudflareConfig: (accountId: String, apiToken: String) -> Unit,
     onSaveCustomConfig: (label: String, baseUrl: String, apiKey: String, modelId: String) -> Unit,
     onClearProvider: (ModelProvider) -> Unit,
     onDismiss: () -> Unit
@@ -91,7 +92,7 @@ fun ApiKeysSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 640.dp)
+                .heightIn(max = 660.dp)
                 .navigationBarsPadding()
         ) {
             Row(
@@ -122,7 +123,7 @@ fun ApiKeysSheet(
                             modifier = Modifier.size(13.dp)
                         )
                         Text(
-                            text = "Encrypted on device · Direct to provider",
+                            text = "Encrypted on device · Direct HTTPS to provider",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -177,13 +178,197 @@ fun ApiKeysSheet(
                     onClear = { onClearProvider(ModelProvider.SARVAM) }
                 )
 
-                // 3. Custom OpenAI-Compatible API Card
+                // 3. Cloudflare Workers AI Card
+                CloudflareApiCard(
+                    apiKeys = apiKeys,
+                    accent = onyxColors.cloudflareAccent,
+                    onSave = onSaveCloudflareConfig,
+                    onClear = { onClearProvider(ModelProvider.CLOUDFLARE) }
+                )
+
+                // 4. Custom OpenAI-Compatible API Card
                 CustomApiCard(
                     apiKeys = apiKeys,
                     accent = onyxColors.customAccent,
                     onSave = onSaveCustomConfig,
                     onClear = { onClearProvider(ModelProvider.CUSTOM) }
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CloudflareApiCard(
+    apiKeys: ApiKeysConfig,
+    accent: Color,
+    onSave: (accountId: String, apiToken: String) -> Unit,
+    onClear: () -> Unit
+) {
+    val onyxColors = LocalOnyxColors.current
+    val isConfigured = apiKeys.isConfigured(ModelProvider.CLOUDFLARE)
+    var accountId by remember(apiKeys.cloudflareAccountId) { mutableStateOf(apiKeys.cloudflareAccountId) }
+    var apiToken by remember(apiKeys.cloudflareApiToken) { mutableStateOf(apiKeys.cloudflareApiToken) }
+    var tokenVisible by remember { mutableStateOf(false) }
+
+    val accountValid = ApiKeysConfig.isValidCloudflareAccountId(accountId)
+    val canSave = accountValid && apiToken.isNotBlank() &&
+        (accountId.trim() != apiKeys.cloudflareAccountId || apiToken.trim() != apiKeys.cloudflareApiToken)
+
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(
+            1.dp,
+            if (isConfigured) accent.copy(alpha = 0.4f) else onyxColors.hairlineSubtle
+        ),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(accent)
+                    )
+                    Text(
+                        text = "Cloudflare Workers AI",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                }
+
+                StatusPill(
+                    text = if (isConfigured) ApiKeysConfig.maskKey(apiKeys.cloudflareApiToken) else "Not set",
+                    active = isConfigured
+                )
+            }
+
+            OutlinedTextField(
+                value = accountId,
+                onValueChange = { accountId = it },
+                singleLine = true,
+                label = { Text("Account ID") },
+                placeholder = { Text("32-character Cloudflare Account ID") },
+                isError = accountId.isNotBlank() && !accountValid,
+                supportingText = if (accountId.isNotBlank() && !accountValid) {
+                    { Text("Enter your Cloudflare Account ID (alphanumeric, 8–64 chars)") }
+                } else {
+                    null
+                },
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = accent,
+                    unfocusedBorderColor = onyxColors.hairlineStrong,
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                ),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("cloudflare_account_id_input")
+            )
+
+            OutlinedTextField(
+                value = apiToken,
+                onValueChange = { apiToken = it },
+                singleLine = true,
+                label = { Text("Workers AI API Token") },
+                placeholder = { Text("Bearer token from dash.cloudflare.com") },
+                visualTransformation = if (tokenVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(
+                    autoCorrectEnabled = false,
+                    keyboardType = KeyboardType.Password
+                ),
+                trailingIcon = {
+                    IconButton(onClick = { tokenVisible = !tokenVisible }) {
+                        Icon(
+                            imageVector = if (tokenVisible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                            contentDescription = if (tokenVisible) "Hide token" else "Show token",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                },
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = accent,
+                    unfocusedBorderColor = onyxColors.hairlineStrong,
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                ),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("cloudflare_api_token_input")
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "Text, Vision, Translation, Image, Video, TTS & STT · dash.cloudflare.com",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 8.dp)
+                )
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (isConfigured) {
+                        IconButton(
+                            onClick = {
+                                accountId = ""
+                                apiToken = ""
+                                onClear()
+                            },
+                            modifier = Modifier
+                                .size(40.dp)
+                                .testTag("cloudflare_clear_key_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.DeleteOutline,
+                                contentDescription = "Remove Cloudflare credentials",
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                    }
+
+                    Button(
+                        onClick = { onSave(accountId.trim(), apiToken.trim()) },
+                        enabled = canSave,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = accent,
+                            contentColor = Color.Black,
+                            disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                        ),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                        modifier = Modifier.testTag("cloudflare_save_key_button")
+                    ) {
+                        Text(
+                            text = if (isConfigured && !canSave) "Saved" else "Save",
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
+                }
             }
         }
     }
@@ -297,7 +482,9 @@ private fun SimpleKeyProviderCard(
                     text = helper,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 8.dp)
                 )
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -10,6 +10,7 @@ import com.example.data.local.ChatMessageEntity
 import com.example.data.local.ChatThreadEntity
 import com.example.data.media.AudioPlaybackController
 import com.example.data.media.AudioPlaybackState
+import com.example.data.media.VoiceRecorderController
 import com.example.data.model.AiModelOption
 import com.example.data.model.AttachmentItem
 import com.example.data.model.ChatSettings
@@ -17,6 +18,7 @@ import com.example.data.model.LiveStreamState
 import com.example.data.model.ModelCapability
 import com.example.data.model.ModelProvider
 import com.example.data.model.ThinkingLevelOption
+import com.example.data.model.TtsLanguageMode
 import com.example.data.preferences.ApiKeysConfig
 import com.example.data.preferences.SettingsRepository
 import com.example.ui.markdown.MarkdownBlock
@@ -43,6 +45,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val apiKeyVault = coordinator.apiKeyVault
     private val chatDao = coordinator.chatDao
     private val audioController = AudioPlaybackController()
+    private val voiceRecorder = VoiceRecorderController(application)
 
     private val _activeThreadId = MutableStateFlow(UUID.randomUUID().toString())
     val activeThreadId: StateFlow<String> = _activeThreadId.asStateFlow()
@@ -61,15 +64,20 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     val liveStreams: StateFlow<Map<String, LiveStreamState>> = coordinator.liveStreams
     val activeThreadIds: StateFlow<Set<String>> = coordinator.activeThreadIds
     val audioPlayback: StateFlow<AudioPlaybackState> = audioController.state
+    val isRecordingVoice: StateFlow<Boolean> = voiceRecorder.isRecording
 
     private val _pendingAttachments = MutableStateFlow<List<AttachmentItem>>(emptyList())
     val pendingAttachments: StateFlow<List<AttachmentItem>> = _pendingAttachments.asStateFlow()
+
+    private val _composerPrefill = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val composerPrefill: SharedFlow<String> = _composerPrefill.asSharedFlow()
 
     private val _snackbarEvents = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val snackbarEvents: SharedFlow<String> = _snackbarEvents.asSharedFlow()
 
     fun startNewChat() {
         audioController.stopAndRelease()
+        voiceRecorder.stopAndDiscard()
         _activeThreadId.value = UUID.randomUUID().toString()
         clearPendingAttachments()
     }
@@ -77,6 +85,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     fun selectThread(threadId: String) {
         if (_activeThreadId.value != threadId) {
             audioController.stopAndRelease()
+            voiceRecorder.stopAndDiscard()
             _activeThreadId.value = threadId
             clearPendingAttachments()
         }
@@ -117,12 +126,16 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             ModelCapability.CHAT -> when {
                 keys.isConfigured(ModelProvider.GEMINI) -> AiModelOption.GEMINI_3_8_FLASH
                 keys.isConfigured(ModelProvider.SARVAM) -> AiModelOption.SARVAM_105B
+                keys.isConfigured(ModelProvider.CLOUDFLARE) -> AiModelOption.CF_GPT_6_2_SOL
                 keys.isConfigured(ModelProvider.CUSTOM) -> AiModelOption.CUSTOM_OPENAI
                 else -> AiModelOption.GEMINI_3_8_FLASH
             }
+            ModelCapability.IMAGE -> AiModelOption.CF_SEEDREAM_5_5
+            ModelCapability.VIDEO -> AiModelOption.CF_SEEDANCE_1_5_PRO
             ModelCapability.AUDIO -> when {
                 keys.isConfigured(ModelProvider.GEMINI) -> AiModelOption.GEMINI_3_8_FLASH_TTS
                 keys.isConfigured(ModelProvider.SARVAM) -> AiModelOption.SARVAM_BULBUL_V4
+                keys.isConfigured(ModelProvider.CLOUDFLARE) -> AiModelOption.CF_ELEVENLABS_V3
                 else -> AiModelOption.GEMINI_3_8_FLASH_TTS
             }
         }
@@ -142,6 +155,18 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         selectThinkingLevel(next)
     }
 
+    fun updateTtsConfig(languageMode: TtsLanguageMode, languageCode: String, voiceId: String) {
+        viewModelScope.launch {
+            settingsRepository.updateTtsConfig(languageMode, languageCode, voiceId)
+        }
+    }
+
+    fun updateTranslationTargetLang(targetLang: String) {
+        viewModelScope.launch {
+            settingsRepository.updateTranslationTargetLang(targetLang)
+        }
+    }
+
     fun saveSarvamKey(key: String) {
         apiKeyVault.saveSarvamKey(key)
         _snackbarEvents.tryEmit("Sarvam API key saved on device")
@@ -152,6 +177,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         _snackbarEvents.tryEmit("Gemini API key saved on device")
     }
 
+    fun saveCloudflareConfig(accountId: String, apiToken: String) {
+        apiKeyVault.saveCloudflareConfig(accountId, apiToken)
+        _snackbarEvents.tryEmit("Cloudflare Workers AI credentials saved on device")
+    }
+
     fun saveCustomApiConfig(label: String, baseUrl: String, apiKey: String, modelId: String) {
         apiKeyVault.saveCustomConfig(label, baseUrl, apiKey, modelId)
         _snackbarEvents.tryEmit("Custom API settings saved on device")
@@ -159,7 +189,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearProviderKey(provider: ModelProvider) {
         apiKeyVault.clearProvider(provider)
-        _snackbarEvents.tryEmit("${provider.label} key removed")
+        _snackbarEvents.tryEmit("${provider.label} credentials removed")
     }
 
     fun addAttachments(uris: List<Uri>) {
@@ -188,6 +218,26 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun startVoiceRecording() {
+        voiceRecorder.startRecording()
+            .onFailure { err -> _snackbarEvents.tryEmit(err.localizedMessage ?: "Could not start microphone") }
+    }
+
+    fun stopVoiceRecordingAndAttach() {
+        voiceRecorder.stopAndFinish()
+            .onSuccess { clip ->
+                _pendingAttachments.update { it + clip }
+                _snackbarEvents.tryEmit("Voice clip attached — tap send to transcribe")
+            }
+            .onFailure { err ->
+                _snackbarEvents.tryEmit(err.localizedMessage ?: "Recording cancelled")
+            }
+    }
+
+    fun cancelVoiceRecording() {
+        voiceRecorder.stopAndDiscard()
+    }
+
     fun sendMessage(rawPrompt: String) {
         val prompt = rawPrompt.trim()
         val attachments = _pendingAttachments.value
@@ -202,6 +252,63 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
+    fun editAndResendPrompt(userMessageId: String, newPromptText: String) {
+        val currentSettings = settings.value
+        if (!apiKeys.value.isConfigured(currentSettings.model.provider)) {
+            _snackbarEvents.tryEmit("Add your ${currentSettings.model.provider.label} API key first")
+            return
+        }
+        coordinator.editAndResendMessage(
+            threadId = _activeThreadId.value,
+            userMessageId = userMessageId,
+            newContent = newPromptText,
+            settings = currentSettings
+        )
+    }
+
+    fun loadPromptIntoComposer(text: String) {
+        _composerPrefill.tryEmit(text)
+    }
+
+    fun movePromptToChat(userMessageId: String, targetThreadId: String?) {
+        val sourceId = _activeThreadId.value
+        val modelId = settings.value.model.modelId
+        viewModelScope.launch {
+            val destId = coordinator.movePromptToThread(
+                sourceThreadId = sourceId,
+                userMessageId = userMessageId,
+                targetThreadId = targetThreadId,
+                currentModelId = modelId
+            )
+            _activeThreadId.value = destId
+            _snackbarEvents.tryEmit(
+                if (targetThreadId == null) "Moved to a new chat" else "Moved to selected chat"
+            )
+        }
+    }
+
+    fun branchChatFromMessage(messageId: String) {
+        val sourceId = _activeThreadId.value
+        val modelId = settings.value.model.modelId
+        viewModelScope.launch {
+            val newThreadId = coordinator.branchConversation(
+                sourceThreadId = sourceId,
+                upToMessageId = messageId,
+                currentModelId = modelId
+            )
+            _activeThreadId.value = newThreadId
+            _snackbarEvents.tryEmit("Branched into a new chat")
+        }
+    }
+
+    fun deleteMessage(messageId: String) {
+        val threadId = _activeThreadId.value
+        viewModelScope.launch {
+            coordinator.deleteMessage(threadId, messageId)
+            _snackbarEvents.tryEmit("Message deleted")
+        }
+    }
+
     fun regenerateMessage(messageId: String) {
         coordinator.regenerateMessage(
             threadId = _activeThreadId.value,
@@ -214,7 +321,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             settingsRepository.updateModel(model)
             val clamped = model.clampThinking(settings.value.thinkingLevel)
-            val updated = ChatSettings(model = model, thinkingLevel = clamped)
+            val updated = settings.value.copy(model = model, thinkingLevel = clamped)
             coordinator.regenerateMessage(
                 threadId = _activeThreadId.value,
                 targetAssistantMessageId = messageId,
@@ -277,6 +384,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         audioController.stopAndRelease()
+        voiceRecorder.stopAndDiscard()
         super.onCleared()
     }
 }

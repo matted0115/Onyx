@@ -3,6 +3,7 @@ package com.example.ai
 import android.util.Base64
 import com.example.data.media.MediaProcessor
 import com.example.data.model.ThinkingLevelOption
+import com.example.data.model.TtsLanguageMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -34,12 +35,8 @@ data class GeneratedMediaResult(
 )
 
 /**
- * Direct Google Gemini Developer API (2026 Free-Tier) REST client using the user's own API key
+ * Direct Google Gemini Developer API (Free-Tier) REST client using the user's own API key
  * exclusively via the `x-goog-api-key` HTTP header (never in URL query parameters).
- *
- * Supports:
- * - Streaming chat & verified thinkingLevel (`low`, `medium`, `high`, `xhigh`) with safe fallback
- * - Free-tier Gemini 3.8 Flash TTS (`gemini-3.8-flash-tts`, PCM-to-WAV)
  */
 object GeminiRestClient {
 
@@ -93,11 +90,20 @@ object GeminiRestClient {
         apiKey: String,
         modelId: String,
         promptText: String,
-        voiceName: String = "Kore",
+        languageMode: TtsLanguageMode = TtsLanguageMode.AUTO,
+        languageLabel: String = "",
+        voiceName: String = "",
         onStatus: (String) -> Unit
     ): GeneratedMediaResult = withContext(Dispatchers.IO) {
         val cleanKey = requireGeminiKey(apiKey)
         onStatus("Synthesizing studio audio…")
+
+        val chosenVoice = voiceName.trim().ifBlank { "Kore" }
+        val spokenPrompt = if (languageMode == TtsLanguageMode.MANUAL && languageLabel.isNotBlank()) {
+            "Speak the following naturally in $languageLabel:\n$promptText"
+        } else {
+            promptText
+        }
 
         val payload = JSONObject().apply {
             put(
@@ -105,7 +111,7 @@ object GeminiRestClient {
                 JSONArray().put(
                     JSONObject().apply {
                         put("role", "user")
-                        put("parts", JSONArray().put(JSONObject().put("text", promptText)))
+                        put("parts", JSONArray().put(JSONObject().put("text", spokenPrompt)))
                     }
                 )
             )
@@ -119,7 +125,7 @@ object GeminiRestClient {
                             "voiceConfig",
                             JSONObject().put(
                                 "prebuiltVoiceConfig",
-                                JSONObject().put("voiceName", voiceName)
+                                JSONObject().put("voiceName", chosenVoice)
                             )
                         )
                     )
@@ -174,8 +180,16 @@ object GeminiRestClient {
                     decoded
                 }
 
+                val detail = buildString {
+                    append(chosenVoice)
+                    if (languageMode == TtsLanguageMode.MANUAL && languageLabel.isNotBlank()) {
+                        append(" · ")
+                        append(languageLabel)
+                    }
+                }
+
                 GeneratedMediaResult(
-                    text = "Generated audio clip ($voiceName voice).",
+                    text = "Generated audio clip ($detail).",
                     mediaBytes = wavBytes,
                     mimeType = "audio/wav",
                     extension = "wav",
@@ -213,6 +227,7 @@ object GeminiRestClient {
             .build()
 
         val call = OnyxHttpClient.shared.newCall(request)
+        val collectedCitations = LinkedHashMap<String, String>()
         try {
             call.execute().use { response ->
                 val body = response.body
@@ -232,10 +247,23 @@ object GeminiRestClient {
                     val chunkJson = runCatching { JSONObject(data) }.getOrNull() ?: continue
                     val candidates = chunkJson.optJSONArray("candidates") ?: continue
                     if (candidates.length() == 0) continue
-                    val parts = candidates.optJSONObject(0)
-                        ?.optJSONObject("content")
-                        ?.optJSONArray("parts") ?: continue
+                    val firstCandidate = candidates.optJSONObject(0) ?: continue
 
+                    // Capture any web grounding citations returned by Gemini
+                    val groundingChunks = firstCandidate.optJSONObject("groundingMetadata")
+                        ?.optJSONArray("groundingChunks")
+                    if (groundingChunks != null) {
+                        for (g in 0 until groundingChunks.length()) {
+                            val web = groundingChunks.optJSONObject(g)?.optJSONObject("web") ?: continue
+                            val uri = web.optString("uri", "").trim()
+                            val title = web.optString("title", "").trim().ifBlank { uri }
+                            if (uri.startsWith("https://", ignoreCase = true) || uri.startsWith("http://", ignoreCase = true)) {
+                                collectedCitations.putIfAbsent(uri, title)
+                            }
+                        }
+                    }
+
+                    val parts = firstCandidate.optJSONObject("content")?.optJSONArray("parts") ?: continue
                     for (i in 0 until parts.length()) {
                         val part = parts.optJSONObject(i) ?: continue
                         val text = part.optString("text", "")
@@ -246,6 +274,16 @@ object GeminiRestClient {
                             onDelta("", text)
                         }
                     }
+                }
+
+                if (collectedCitations.isNotEmpty()) {
+                    val refs = buildString {
+                        append("\n\n---\n### References\n")
+                        collectedCitations.entries.forEachIndexed { idx, (url, title) ->
+                            append("${idx + 1}. [$title]($url)\n")
+                        }
+                    }
+                    onDelta("", refs)
                 }
             }
         } finally {

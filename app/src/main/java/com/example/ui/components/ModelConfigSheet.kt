@@ -24,6 +24,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.GraphicEq
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -55,7 +58,9 @@ import com.example.data.model.AiModelOption
 import com.example.data.model.ChatSettings
 import com.example.data.model.ModelCapability
 import com.example.data.model.ModelProvider
+import com.example.data.model.ModelTask
 import com.example.data.model.ThinkingLevelOption
+import com.example.data.model.TtsLanguageMode
 import com.example.data.preferences.ApiKeysConfig
 import com.example.ui.theme.LocalOnyxColors
 
@@ -66,6 +71,8 @@ fun ModelConfigSheet(
     apiKeys: ApiKeysConfig,
     onSelectModel: (AiModelOption) -> Unit,
     onSelectThinkingLevel: (ThinkingLevelOption) -> Unit,
+    onOpenVoiceConfig: () -> Unit,
+    onOpenTranslationConfig: () -> Unit,
     onOpenApiKeys: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -75,12 +82,18 @@ fun ModelConfigSheet(
     var selectedTab by remember(settings.model.capability) {
         mutableStateOf(settings.model.capability)
     }
+    var providerFilter by remember(selectedTab) { mutableStateOf<ModelProvider?>(null) }
 
     val modelsInTab = remember(selectedTab) {
         AiModelOption.entries.filter { it.capability == selectedTab }
     }
-    val groupedProviders = remember(modelsInTab) {
-        listOf(ModelProvider.GEMINI, ModelProvider.SARVAM, ModelProvider.CUSTOM)
+    val availableProviders = remember(modelsInTab) {
+        listOf(ModelProvider.GEMINI, ModelProvider.SARVAM, ModelProvider.CLOUDFLARE, ModelProvider.CUSTOM)
+            .filter { p -> modelsInTab.any { it.provider == p } }
+    }
+    val groupedProviders = remember(modelsInTab, providerFilter) {
+        availableProviders
+            .filter { providerFilter == null || it == providerFilter }
             .mapNotNull { provider ->
                 val list = modelsInTab.filter { it.provider == provider }
                 if (list.isEmpty()) null else provider to list
@@ -96,10 +109,10 @@ fun ModelConfigSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 650.dp)
+                .heightIn(max = 680.dp)
                 .navigationBarsPadding()
         ) {
-            // Sticky Header with active summary & Done pill
+            // Sticky Header
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -115,7 +128,7 @@ fun ModelConfigSheet(
                         .padding(end = 12.dp)
                 ) {
                     Text(
-                        text = "Choose Model",
+                        text = "Models",
                         style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.onBackground
                     )
@@ -146,7 +159,7 @@ fun ModelConfigSheet(
                 }
             }
 
-            // Clean 2-Category Segmented Switcher (Chat & Code · Voice & TTS)
+            // 4-Category Segmented Switcher (Chat · Image · Video · Voice)
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = MaterialTheme.colorScheme.surfaceContainer,
@@ -154,13 +167,13 @@ fun ModelConfigSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 20.dp)
-                    .padding(bottom = 12.dp)
+                    .padding(bottom = 10.dp)
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
                     ModelCapability.entries.forEach { cap ->
                         val isSelected = selectedTab == cap
@@ -180,13 +193,13 @@ fun ModelConfigSheet(
                             },
                             modifier = Modifier
                                 .weight(1f)
-                                .height(40.dp)
+                                .height(38.dp)
                                 .testTag("capability_tab_${cap.name.lowercase()}")
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.Center,
-                                modifier = Modifier.padding(horizontal = 8.dp)
+                                modifier = Modifier.padding(horizontal = 4.dp)
                             ) {
                                 Icon(
                                     imageVector = capabilityIcon(cap),
@@ -196,12 +209,12 @@ fun ModelConfigSheet(
                                     } else {
                                         MaterialTheme.colorScheme.onSurfaceVariant
                                     },
-                                    modifier = Modifier.size(16.dp)
+                                    modifier = Modifier.size(15.dp)
                                 )
-                                Spacer(modifier = Modifier.size(7.dp))
+                                Spacer(modifier = Modifier.size(5.dp))
                                 Text(
                                     text = cap.label,
-                                    style = MaterialTheme.typography.labelLarge,
+                                    style = MaterialTheme.typography.labelMedium,
                                     color = if (isSelected) {
                                         MaterialTheme.colorScheme.onBackground
                                     } else {
@@ -211,6 +224,35 @@ fun ModelConfigSheet(
                                 )
                             }
                         }
+                    }
+                }
+            }
+
+            // Provider quick filter when multiple providers exist in this category
+            if (availableProviders.size > 1) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 20.dp)
+                        .padding(bottom = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    ProviderFilterPill(
+                        label = "All",
+                        selected = providerFilter == null,
+                        accent = MaterialTheme.colorScheme.onBackground,
+                        onClick = { providerFilter = null }
+                    )
+                    availableProviders.forEach { provider ->
+                        ProviderFilterPill(
+                            label = provider.label,
+                            selected = providerFilter == provider,
+                            accent = onyxColors.providerAccent(provider),
+                            onClick = {
+                                providerFilter = if (providerFilter == provider) null else provider
+                            }
+                        )
                     }
                 }
             }
@@ -232,6 +274,7 @@ fun ModelConfigSheet(
                         title = when (provider) {
                             ModelProvider.GEMINI -> "GOOGLE AI STUDIO · FREE TIER"
                             ModelProvider.SARVAM -> "SARVAM AI"
+                            ModelProvider.CLOUDFLARE -> "CLOUDFLARE WORKERS AI"
                             ModelProvider.CUSTOM -> "CUSTOM ENDPOINT"
                         },
                         accent = accent,
@@ -276,7 +319,7 @@ fun ModelConfigSheet(
 
             HorizontalDivider(color = onyxColors.hairlineSubtle, thickness = 1.dp)
 
-            // Sticky Bottom Thinking Capability Bar (dynamically scoped to verified tiers)
+            // Sticky Bottom Controls: Verified Thinking Depth / Optional Voice / Mode Info
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -284,96 +327,220 @@ fun ModelConfigSheet(
                     .padding(horizontal = 20.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                if (settings.model.supportsThinking) {
-                    val activeTier = settings.effectiveThinkingLevel
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = "THINKING DEPTH",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            text = thinkingTierDescription(activeTier),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = onyxColors.thinkingAccent,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainer,
-                        border = BorderStroke(1.dp, onyxColors.hairlineSubtle),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
+                when {
+                    settings.model.supportsThinking -> {
+                        val activeTier = settings.effectiveThinkingLevel
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            settings.model.supportedThinkingLevels.forEach { level ->
-                                val isSelected = activeTier == level
-                                Surface(
-                                    onClick = {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onSelectThinkingLevel(level)
-                                    },
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = if (isSelected) onyxColors.thinkingContainer else Color.Transparent,
-                                    border = if (isSelected) {
-                                        BorderStroke(1.dp, onyxColors.thinkingAccent.copy(alpha = 0.55f))
-                                    } else {
-                                        null
-                                    },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(42.dp)
-                                        .testTag("thinking_option_${level.key}")
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Text(
-                                            text = level.displayName,
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = if (isSelected) {
-                                                onyxColors.thinkingAccent
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurfaceVariant
-                                            },
-                                            maxLines = 1
-                                        )
+                            Text(
+                                text = "THINKING DEPTH",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = thinkingTierDescription(activeTier),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = onyxColors.thinkingAccent,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            border = BorderStroke(1.dp, onyxColors.hairlineSubtle),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                settings.model.supportedThinkingLevels.forEach { level ->
+                                    val isSelected = activeTier == level
+                                    Surface(
+                                        onClick = {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onSelectThinkingLevel(level)
+                                        },
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = if (isSelected) onyxColors.thinkingContainer else Color.Transparent,
+                                        border = if (isSelected) {
+                                            BorderStroke(1.dp, onyxColors.thinkingAccent.copy(alpha = 0.55f))
+                                        } else {
+                                            null
+                                        },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(40.dp)
+                                            .testTag("thinking_option_${level.key}")
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(
+                                                text = level.displayName,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = if (isSelected) {
+                                                    onyxColors.thinkingAccent
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                },
+                                                maxLines = 1
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
                     }
-                } else {
-                    Text(
-                        text = when (settings.model.capability) {
-                            ModelCapability.AUDIO -> "Voice synthesis mode — type any script or phrase to generate playable & downloadable WAV audio."
-                            ModelCapability.CHAT -> "Custom API uses your configured endpoint's default generation settings."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+
+                    settings.model.isTts -> {
+                        val accent = onyxColors.providerAccent(settings.model.provider)
+                        val langDesc = if (settings.ttsLanguageMode == TtsLanguageMode.MANUAL && settings.ttsLanguageCode.isNotBlank()) {
+                            settings.ttsLanguageCode
+                        } else {
+                            "Auto language"
+                        }
+                        val voiceDesc = settings.ttsVoiceId.ifBlank { "Default voice" }
+                        Surface(
+                            onClick = {
+                                onDismiss()
+                                onOpenVoiceConfig()
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            border = BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("open_tts_options_button")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Voice & Language (Optional)",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onBackground
+                                    )
+                                    Text(
+                                        text = "$langDesc · $voiceDesc",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = accent
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.Outlined.Tune,
+                                    contentDescription = "Configure voice and language",
+                                    tint = accent,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    settings.model.isTranslation -> {
+                        val accent = onyxColors.cloudflareAccent
+                        Surface(
+                            onClick = {
+                                onDismiss()
+                                onOpenTranslationConfig()
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            border = BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Target Language (Optional)",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onBackground
+                                    )
+                                    Text(
+                                        text = settings.translationTargetLang.ifBlank { "Auto · or type \"to Spanish: text\"" },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = accent
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.Outlined.Tune,
+                                    contentDescription = "Target language",
+                                    tint = accent,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    else -> {
+                        Text(
+                            text = when (settings.model.task) {
+                                ModelTask.TEXT_TO_IMAGE -> "Describe any scene to generate a downloadable high-resolution image."
+                                ModelTask.IMAGE_TO_IMAGE -> "Attach a photo with + and describe how you want FLUX Fill Pro to edit it."
+                                ModelTask.TEXT_TO_VIDEO -> "Describe motion, camera angle, and lighting to generate a playable MP4 clip."
+                                ModelTask.STT -> "Tap the Mic button to record or attach an audio file for instant transcription."
+                                ModelTask.VISION -> "Attach a photo with + and ask Moondream 3.1 anything about the image."
+                                else -> "Uses the model's native generation parameters directly via API."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
         }
     }
 }
 
+@Composable
+private fun ProviderFilterPill(
+    label: String,
+    selected: Boolean,
+    accent: Color,
+    onClick: () -> Unit
+) {
+    val onyxColors = LocalOnyxColors.current
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(999.dp),
+        color = if (selected) MaterialTheme.colorScheme.surfaceContainerHighest else MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, if (selected) accent.copy(alpha = 0.6f) else onyxColors.hairlineSubtle)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (selected) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+        )
+    }
+}
+
 private fun capabilityIcon(capability: ModelCapability): ImageVector = when (capability) {
     ModelCapability.CHAT -> Icons.Outlined.AutoAwesome
+    ModelCapability.IMAGE -> Icons.Outlined.Image
+    ModelCapability.VIDEO -> Icons.Outlined.Videocam
     ModelCapability.AUDIO -> Icons.Outlined.GraphicEq
 }
 
 private fun thinkingTierDescription(level: ThinkingLevelOption): String = when (level) {
-    ThinkingLevelOption.OFF -> "Instant direct reply, no reasoning"
+    ThinkingLevelOption.OFF -> "Direct reply, no reasoning"
+    ThinkingLevelOption.MINIMAL -> "Minimal latency reasoning"
     ThinkingLevelOption.LOW -> "Quick & light reasoning"
     ThinkingLevelOption.MEDIUM -> "Balanced speed & accuracy"
     ThinkingLevelOption.HIGH -> "Deep step-by-step analysis"
@@ -465,7 +632,6 @@ private fun RichModelCard(
                 .padding(horizontal = 15.dp, vertical = 13.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Top row: Title + tier badge + selected check
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -512,14 +678,12 @@ private fun RichModelCard(
                 }
             }
 
-            // Plain-English explanation of what this model does
             Text(
                 text = description,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.88f)
             )
 
-            // "Best for" highlight strip
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -542,7 +706,6 @@ private fun RichModelCard(
                 )
             }
 
-            // Compact spec pills
             Row(
                 modifier = Modifier
                     .fillMaxWidth()

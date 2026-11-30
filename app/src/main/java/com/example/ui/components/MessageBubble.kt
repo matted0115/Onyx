@@ -1,8 +1,10 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,10 +27,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -37,6 +41,8 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -50,7 +56,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -78,11 +83,15 @@ import com.example.data.model.AttachmentJsonCodec
 import com.example.data.model.AttachmentType
 import com.example.data.model.LiveStreamState
 import com.example.data.model.MessageStatus
-import com.example.data.model.ModelCapability
+import com.example.data.model.ModelTask
+import com.example.data.model.ThinkingLevelOption
 import com.example.data.preferences.ApiKeysConfig
 import com.example.ui.markdown.MarkdownBlock
 import com.example.ui.markdown.OnyxMarkdownContent
-import com.example.ui.markdown.parseMarkdownBlocks
+import com.example.ui.markdown.OnyxThoughtMarkdownContent
+import com.example.ui.markdown.ParsedMarkdownDocument
+import com.example.ui.markdown.SourcesLinksStrip
+import com.example.ui.markdown.parseMarkdownDocument
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalOnyxColors
 import kotlinx.coroutines.Dispatchers
@@ -91,16 +100,18 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
 
-private const val STREAM_PLAIN_THRESHOLD = 1_200
-private const val ASYNC_PARSE_THRESHOLD = 600
+private const val SYNC_PARSE_LIMIT = 1_600
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun UserMessageItem(
     message: ChatMessageEntity,
     onOpenImage: (String) -> Unit,
+    onLongPress: (ChatMessageEntity) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val onyxColors = LocalOnyxColors.current
+    val haptics = LocalHapticFeedback.current
     val attachments = remember(message.attachmentsJson) {
         AttachmentJsonCodec.decode(message.attachmentsJson)
     }
@@ -108,7 +119,7 @@ fun UserMessageItem(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp),
+            .padding(horizontal = 16.dp, vertical = 7.dp),
         horizontalAlignment = Alignment.End
     ) {
         if (attachments.isNotEmpty()) {
@@ -141,7 +152,11 @@ fun UserMessageItem(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Outlined.Description,
+                                    imageVector = if (item.type == AttachmentType.AUDIO) {
+                                        Icons.Outlined.GraphicEq
+                                    } else {
+                                        Icons.Outlined.Description
+                                    },
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(16.dp)
@@ -152,7 +167,7 @@ fun UserMessageItem(
                                     color = MaterialTheme.colorScheme.onBackground,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.widthIn(max = 160.dp)
+                                    modifier = Modifier.widthIn(max = 170.dp)
                                 )
                             }
                         }
@@ -162,21 +177,33 @@ fun UserMessageItem(
         }
 
         if (message.content.isNotBlank()) {
-            Box(
+            val bubbleShape = RoundedCornerShape(20.dp, 20.dp, 6.dp, 20.dp)
+            Surface(
+                shape = bubbleShape,
+                color = Color.Transparent,
+                border = BorderStroke(1.dp, onyxColors.hairlineStrong.copy(alpha = 0.55f)),
                 modifier = Modifier
-                    .widthIn(max = 310.dp)
-                    .clip(RoundedCornerShape(20.dp, 20.dp, 6.dp, 20.dp))
+                    .widthIn(max = 316.dp)
+                    .clip(bubbleShape)
                     .background(
                         Brush.verticalGradient(
                             listOf(onyxColors.userBubbleTop, onyxColors.userBubbleBottom)
                         )
                     )
-                    .padding(horizontal = 16.dp, vertical = 11.dp)
+                    .combinedClickable(
+                        onClick = {},
+                        onLongClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onLongPress(message)
+                        }
+                    )
+                    .testTag("user_message_bubble")
             ) {
                 Text(
                     text = message.content,
                     style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onBackground
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp)
                 )
             }
         }
@@ -191,6 +218,7 @@ fun AssistantMessageItem(
     audioPlayback: AudioPlaybackState,
     onRegenerate: () -> Unit,
     onRetryWithModel: (AiModelOption) -> Unit,
+    onDeleteMessage: () -> Unit,
     onOpenApiKeys: () -> Unit,
     onShareText: (String) -> Unit,
     onOpenImage: (String) -> Unit,
@@ -228,30 +256,35 @@ fun AssistantMessageItem(
     }
     val providerAccent = onyxColors.providerAccent(modelOption.provider)
 
-    val useLightweightStreamView = isGenerating && effectiveAnswer.length > STREAM_PLAIN_THRESHOLD
-
-    val parsedBlocks by produceState<List<MarkdownBlock>>(
-        initialValue = if (!useLightweightStreamView && effectiveAnswer.length <= ASYNC_PARSE_THRESHOLD) {
-            parseMarkdownBlocks(effectiveAnswer)
-        } else {
-            emptyList()
-        },
-        key1 = effectiveAnswer,
-        key2 = useLightweightStreamView
-    ) {
-        if (useLightweightStreamView || effectiveAnswer.isBlank()) {
-            value = emptyList()
-        } else if (effectiveAnswer.length <= ASYNC_PARSE_THRESHOLD) {
-            value = parseMarkdownBlocks(effectiveAnswer)
-        } else {
-            value = withContext(Dispatchers.Default) {
-                parseMarkdownBlocks(effectiveAnswer)
+    // Seamless live Markdown state: retains last parsed document while parsing large updates
+    // on Dispatchers.Default so formatted headings/bold/lists/links/code appear immediately
+    // from token #1 with ZERO raw-text flashes or 1,200-char fallbacks!
+    var parsedDoc by remember(message.id) {
+        mutableStateOf(
+            if (effectiveAnswer.isNotBlank() && effectiveAnswer.length <= SYNC_PARSE_LIMIT) {
+                parseMarkdownDocument(effectiveAnswer)
+            } else {
+                ParsedMarkdownDocument(emptyList())
             }
+        )
+    }
+
+    LaunchedEffect(message.id, effectiveAnswer) {
+        if (effectiveAnswer.isBlank()) {
+            parsedDoc = ParsedMarkdownDocument(emptyList())
+        } else if (effectiveAnswer.length <= SYNC_PARSE_LIMIT) {
+            parsedDoc = parseMarkdownDocument(effectiveAnswer)
+        } else {
+            val parsed = withContext(Dispatchers.Default) {
+                parseMarkdownDocument(effectiveAnswer)
+            }
+            parsedDoc = parsed
         }
     }
 
     var thoughtExpanded by rememberSaveable(message.id) { mutableStateOf(false) }
     var copied by remember(message.id) { mutableStateOf(false) }
+    var overflowExpanded by remember { mutableStateOf(false) }
 
     LaunchedEffect(copied) {
         if (copied) {
@@ -265,7 +298,7 @@ fun AssistantMessageItem(
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 10.dp)
     ) {
-        // Minimal 1-line model header
+        // Editorial 1-line model provenance bar
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -280,11 +313,19 @@ fun AssistantMessageItem(
             Text(
                 text = modelLabel,
                 style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.88f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false)
             )
+            if (modelOption.supportsThinking && message.thinkingLevel.isNotBlank() && message.thinkingLevel != "off") {
+                val tier = ThinkingLevelOption.fromKey(message.thinkingLevel)
+                Text(
+                    text = "· ${tier.shortLabel}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = onyxColors.thinkingAccent.copy(alpha = 0.85f)
+                )
+            }
             if (isGenerating) {
                 CircularProgressIndicator(
                     strokeWidth = 1.6.dp,
@@ -300,9 +341,7 @@ fun AssistantMessageItem(
             }
         }
 
-        // Rock-steady thought panel:
-        // - Collapsed: fixed 1-line bar with word count (zero layout jumps while thinking).
-        // - Expanded: fixed bounded internal scrollable box (never bounces the outer LazyColumn!).
+        // Rock-steady thought panel with full Markdown rendering inside bounded scroll viewport
         if (effectiveThought.isNotBlank()) {
             val approxWords = remember(effectiveThought.length) {
                 effectiveThought.count { it == ' ' || it == '\n' } + 1
@@ -358,19 +397,17 @@ fun AssistantMessageItem(
 
                     if (thoughtExpanded) {
                         HorizontalDivider(color = onyxColors.hairlineSubtle, thickness = 1.dp)
-                        // Stable bounded scrollable viewport so streaming tokens never bounce the screen
                         val thoughtScroll = rememberScrollState()
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 64.dp, max = 168.dp)
+                                .heightIn(min = 64.dp, max = 210.dp)
                                 .verticalScroll(thoughtScroll)
                                 .padding(horizontal = 13.dp, vertical = 10.dp)
                         ) {
-                            Text(
+                            OnyxThoughtMarkdownContent(
                                 text = effectiveThought,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.84f)
+                                isStreaming = isGenerating && effectiveAnswer.isBlank()
                             )
                         }
                     }
@@ -378,12 +415,18 @@ fun AssistantMessageItem(
             }
         }
 
-        // Status indicator while waiting for first token or audio synthesis
+        // Status indicator while waiting for first token or media synthesis
         if (isGenerating && effectiveAnswer.isBlank() && effectiveThought.isBlank()) {
             val statusLabel = liveStatusNote.ifBlank {
-                when (modelOption.capability) {
-                    ModelCapability.AUDIO -> "Synthesizing audio…"
-                    ModelCapability.CHAT -> "Thinking…"
+                when (modelOption.task) {
+                    ModelTask.TEXT_TO_IMAGE -> "Generating image…"
+                    ModelTask.IMAGE_TO_IMAGE -> "Editing image…"
+                    ModelTask.TEXT_TO_VIDEO -> "Generating video…"
+                    ModelTask.TTS -> "Synthesizing audio…"
+                    ModelTask.STT -> "Transcribing audio…"
+                    ModelTask.TRANSLATION -> "Translating…"
+                    ModelTask.VISION -> "Analyzing image…"
+                    ModelTask.CHAT -> "Thinking…"
                 }
             }
             Text(
@@ -428,64 +471,43 @@ fun AssistantMessageItem(
             }
         }
 
-        // Response text / markdown body
-        if (useLightweightStreamView) {
-            val previewTail = remember(effectiveAnswer) {
-                if (effectiveAnswer.length > 2_400) {
-                    "…\n" + effectiveAnswer.takeLast(2_400)
-                } else {
-                    effectiveAnswer
-                }
-            }
-            val approxLines = remember(effectiveAnswer) {
-                effectiveAnswer.count { it == '\n' } + 1
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    border = BorderStroke(1.dp, onyxColors.hairlineSubtle)
-                ) {
-                    Text(
-                        text = "Writing long response · $approxLines lines",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = providerAccent,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                    )
-                }
-                Text(
-                    text = "$previewTail ▍",
-                    style = MaterialTheme.typography.bodyMedium.copy(
-                        fontFamily = if ("```" in previewTail) JetBrainsMonoFamily else MaterialTheme.typography.bodyMedium.fontFamily
-                    ),
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-            }
-        } else if (parsedBlocks.isNotEmpty()) {
+        // Immediate live-rendered Markdown body (never falls back to unformatted raw text)
+        if (parsedDoc.blocks.isNotEmpty()) {
             OnyxMarkdownContent(
-                blocks = parsedBlocks,
+                document = parsedDoc,
                 isStreaming = isGenerating,
                 onViewCode = onViewCode,
                 onDownloadCode = onDownloadCode
             )
         } else if (effectiveAnswer.isNotBlank()) {
-            Text(
-                text = effectiveAnswer.take(800),
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onBackground
+            val immediateDoc = remember(effectiveAnswer) {
+                parseMarkdownDocument(effectiveAnswer.take(SYNC_PARSE_LIMIT))
+            }
+            OnyxMarkdownContent(
+                document = immediateDoc,
+                isStreaming = isGenerating,
+                onViewCode = onViewCode,
+                onDownloadCode = onDownloadCode
             )
+        }
+
+        // Dedicated Links & References strip whenever the response includes links or citations
+        if (parsedDoc.links.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(10.dp))
+            SourcesLinksStrip(links = parsedDoc.links)
         }
 
         // Error card with Retry, API Keys shortcut, and smart alternate-provider fallback
         if (isError && !message.errorMessage.isNullOrBlank()) {
             val isKeyRelated = message.errorMessage.contains("key", ignoreCase = true) ||
+                message.errorMessage.contains("token", ignoreCase = true) ||
                 message.errorMessage.contains("401") ||
                 message.errorMessage.contains("403")
             val alternateModel = remember(modelOption, apiKeys) {
                 pickAlternateModel(modelOption, apiKeys)
             }
 
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(8.dp))
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = MaterialTheme.colorScheme.errorContainer,
@@ -611,6 +633,41 @@ fun AssistantMessageItem(
                             contentDescription = "Share response",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+
+                Box {
+                    IconButton(
+                        onClick = { overflowExpanded = true },
+                        modifier = Modifier.size(44.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.MoreHoriz,
+                            contentDescription = "More response options",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = overflowExpanded,
+                        onDismissRequest = { overflowExpanded = false },
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Delete response", color = MaterialTheme.colorScheme.error) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Outlined.DeleteOutline,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            },
+                            onClick = {
+                                overflowExpanded = false
+                                onDeleteMessage()
+                            }
                         )
                     }
                 }
@@ -894,6 +951,7 @@ private fun pickAlternateModel(current: AiModelOption, keys: ApiKeysConfig): AiM
     val candidates = listOf(
         AiModelOption.GEMINI_3_8_FLASH,
         AiModelOption.SARVAM_105B,
+        AiModelOption.CF_GPT_6_2_SOL,
         AiModelOption.CUSTOM_OPENAI
     ).filter { it.provider != current.provider }
     return candidates.firstOrNull { keys.isConfigured(it.provider) }

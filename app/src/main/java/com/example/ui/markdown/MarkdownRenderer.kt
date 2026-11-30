@@ -1,5 +1,8 @@
 package com.example.ui.markdown
 
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -19,9 +22,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.OpenInFull
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -46,11 +51,13 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.LinkInteractionListener
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
@@ -68,8 +75,23 @@ import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalOnyxColors
 import com.example.ui.theme.OnyxExtendedColors
 import kotlinx.coroutines.delay
+import java.util.Locale
 
 private const val MAX_INLINE_CODE_PREVIEW_LINES = 16
+
+@Immutable
+data class MarkdownLink(
+    val label: String,
+    val url: String,
+    val host: String
+)
+
+@Immutable
+data class ParsedMarkdownDocument(
+    val blocks: List<MarkdownBlock>,
+    val referenceMap: Map<String, String> = emptyMap(),
+    val links: List<MarkdownLink> = emptyList()
+)
 
 @Immutable
 sealed interface MarkdownBlock {
@@ -105,21 +127,95 @@ sealed interface MarkdownBlock {
     data object Divider : MarkdownBlock
 }
 
-private val HEADING_REGEX = Regex("""^(#{1,4})\s+(.+)$""")
-private val BULLET_TRIMMED_REGEX = Regex("""^[-*+]\s+.+""")
-private val BULLET_RAW_REGEX = Regex("""^\s*[-*+]\s+.+""")
-private val BULLET_PREFIX_REGEX = Regex("""^[-*+]\s+""")
-private val ORDERED_TRIMMED_REGEX = Regex("""^\d+\.\s+.+""")
-private val ORDERED_RAW_REGEX = Regex("""^\s*\d+\.\s+.+""")
-private val ORDERED_CAPTURE_REGEX = Regex("""^(\d+)\.\s+(.+)$""")
+private val HEADING_REGEX = Regex("""^(#{1,6})\s+(.+)$""")
+private val BULLET_TRIMMED_REGEX = Regex("""^[-*+•]\s+.+""")
+private val BULLET_RAW_REGEX = Regex("""^\s*[-*+•]\s+.+""")
+private val BULLET_PREFIX_REGEX = Regex("""^[-*+•]\s+""")
+private val ORDERED_TRIMMED_REGEX = Regex("""^\d+[.)]\s+.+""")
+private val ORDERED_RAW_REGEX = Regex("""^\s*\d+[.)]\s+.+""")
+private val ORDERED_CAPTURE_REGEX = Regex("""^(\d+)[.)]\s+(.+)$""")
+private val REF_DEF_REGEX = Regex("""^\[([^\]]+)\]:\s*<?(https?://[^\s>]+)>?(?:\s+["'(][^"')]+["')])?\s*$""")
+
 private val INLINE_TOKEN_REGEX = Regex(
-    """(`[^`]+`|\*\*\*[^*]+\*\*\*|\*\*[^*]+\*\*|~~[^~]+~~|\*[^*]+\*|\[([^\]]+)\]\((https?://[^)]+)\))"""
+    """(`[^`\n]+`|\*\*\*[^*\n]+\*\*\*|\*\*[^*\n]+\*\*|__[^_\n]+__|~~[^~\n]+~~|\*[^*\n]+\*|(?<!\w)_[^_\n]+_(?!\w)|\[([^\]]+)\]\((https?://(?:[^()\s]+|\([^()\s]*\))+)\)|\[([^\]]+)\]\[([^\]]*)\]|<(https?://[^>\s]+)>|(https?://[^\s<>\]]+))"""
 )
 
-fun parseMarkdownBlocks(markdown: String): List<MarkdownBlock> {
-    if (markdown.isBlank()) return emptyList()
+fun isSafeWebUrl(raw: String): Boolean {
+    val trimmed = raw.trim()
+    return trimmed.startsWith("https://", ignoreCase = true) ||
+        trimmed.startsWith("http://", ignoreCase = true)
+}
+
+fun openSafeExternalUrl(context: Context, rawUrl: String) {
+    val cleaned = sanitizeUrlTail(rawUrl)
+    if (!isSafeWebUrl(cleaned)) return
+    runCatching {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(cleaned)).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+    }
+}
+
+private fun sanitizeUrlTail(url: String): String {
+    var result = url.trim()
+    while (result.isNotEmpty()) {
+        val last = result.last()
+        result = when {
+            last in charArrayOf('.', ',', ';', ':', '!', '?') -> result.dropLast(1)
+            last == ')' && result.count { it == ')' } > result.count { it == '(' } -> result.dropLast(1)
+            else -> break
+        }
+    }
+    return result
+}
+
+private fun extractHost(url: String): String {
+    return runCatching {
+        val uri = Uri.parse(url)
+        uri.host?.removePrefix("www.")?.takeIf { it.isNotBlank() }
+    }.getOrNull() ?: url.removePrefix("https://").removePrefix("http://").substringBefore('/').removePrefix("www.")
+}
+
+fun parseMarkdownDocument(markdown: String): ParsedMarkdownDocument {
+    if (markdown.isBlank()) return ParsedMarkdownDocument(emptyList())
     val normalized = if ('\r' in markdown) markdown.replace("\r\n", "\n") else markdown
-    val lines = normalized.split("\n")
+    val rawLines = normalized.split("\n")
+
+    // First pass: collect reference link definitions like `[1]: https://example.com` outside fenced code
+    val refDefs = LinkedHashMap<String, String>()
+    val filteredLines = ArrayList<String>(rawLines.size)
+    var inFence = false
+    for (line in rawLines) {
+        val trimmed = line.trim()
+        if (trimmed.startsWith("```")) {
+            inFence = !inFence
+            filteredLines.add(line)
+            continue
+        }
+        if (!inFence) {
+            val refMatch = REF_DEF_REGEX.find(trimmed)
+            if (refMatch != null) {
+                val key = refMatch.groupValues[1].trim().lowercase(Locale.US)
+                val url = sanitizeUrlTail(refMatch.groupValues[2])
+                if (isSafeWebUrl(url)) {
+                    refDefs[key] = url
+                    continue
+                }
+            }
+        }
+        filteredLines.add(line)
+    }
+
+    val blocks = parseLinesToBlocks(filteredLines)
+    val links = extractLinksFromDocument(blocks, refDefs)
+    return ParsedMarkdownDocument(blocks = blocks, referenceMap = refDefs, links = links)
+}
+
+fun parseMarkdownBlocks(markdown: String): List<MarkdownBlock> =
+    parseMarkdownDocument(markdown).blocks
+
+private fun parseLinesToBlocks(lines: List<String>): List<MarkdownBlock> {
     val blocks = ArrayList<MarkdownBlock>(8)
     var codeBlockIndex = 0
     var i = 0
@@ -174,7 +270,7 @@ fun parseMarkdownBlocks(markdown: String): List<MarkdownBlock> {
             if (match != null) {
                 blocks.add(
                     MarkdownBlock.Heading(
-                        level = match.groupValues[1].length,
+                        level = match.groupValues[1].length.coerceIn(1, 6),
                         text = match.groupValues[2].trim()
                     )
                 )
@@ -205,7 +301,7 @@ fun parseMarkdownBlocks(markdown: String): List<MarkdownBlock> {
             continue
         }
 
-        if ((trimmed[0] == '-' || trimmed[0] == '*' || trimmed[0] == '+') &&
+        if ((trimmed[0] == '-' || trimmed[0] == '*' || trimmed[0] == '+' || trimmed[0] == '•') &&
             BULLET_TRIMMED_REGEX.matches(trimmed)
         ) {
             val items = ArrayList<String>()
@@ -236,10 +332,10 @@ fun parseMarkdownBlocks(markdown: String): List<MarkdownBlock> {
             val cur = lines[i].trim()
             if (cur.isEmpty() ||
                 cur.startsWith("```") ||
-                cur[0] == '#' ||
+                (cur[0] == '#' && HEADING_REGEX.matches(cur)) ||
                 cur[0] == '>' ||
                 cur == "---" || cur == "***" || cur == "___" ||
-                ((cur[0] == '-' || cur[0] == '*' || cur[0] == '+') && BULLET_TRIMMED_REGEX.matches(cur)) ||
+                ((cur[0] == '-' || cur[0] == '*' || cur[0] == '+' || cur[0] == '•') && BULLET_TRIMMED_REGEX.matches(cur)) ||
                 (cur[0].isDigit() && ORDERED_TRIMMED_REGEX.matches(cur)) ||
                 (cur[0] == '|' && i + 1 < lines.size && isTableSeparator(lines[i + 1].trim()))
             ) {
@@ -258,6 +354,73 @@ fun parseMarkdownBlocks(markdown: String): List<MarkdownBlock> {
     return blocks
 }
 
+private fun extractLinksFromDocument(
+    blocks: List<MarkdownBlock>,
+    refDefs: Map<String, String>
+): List<MarkdownLink> {
+    val found = LinkedHashMap<String, MarkdownLink>()
+    fun scan(text: String) {
+        if ("http" !in text && "[" !in text) return
+        for (m in INLINE_TOKEN_REGEX.findAll(text)) {
+            val tok = m.value
+            when {
+                m.groupValues[3].isNotEmpty() -> {
+                    val url = sanitizeUrlTail(m.groupValues[3])
+                    val label = m.groupValues[2].trim().ifBlank { extractHost(url) }
+                    if (isSafeWebUrl(url)) {
+                        found.putIfAbsent(url, MarkdownLink(label = label, url = url, host = extractHost(url)))
+                    }
+                }
+                m.groupValues[4].isNotEmpty() -> {
+                    val label = m.groupValues[4].trim()
+                    val refKey = m.groupValues[5].trim().ifEmpty { label }.lowercase(Locale.US)
+                    val url = refDefs[refKey]
+                    if (url != null && isSafeWebUrl(url)) {
+                        found.putIfAbsent(url, MarkdownLink(label = label.ifBlank { extractHost(url) }, url = url, host = extractHost(url)))
+                    }
+                }
+                m.groupValues[6].isNotEmpty() -> {
+                    val url = sanitizeUrlTail(m.groupValues[6])
+                    if (isSafeWebUrl(url)) {
+                        val host = extractHost(url)
+                        found.putIfAbsent(url, MarkdownLink(label = host, url = url, host = host))
+                    }
+                }
+                m.groupValues[7].isNotEmpty() && !tok.startsWith("`") -> {
+                    val url = sanitizeUrlTail(m.groupValues[7])
+                    if (isSafeWebUrl(url)) {
+                        val host = extractHost(url)
+                        found.putIfAbsent(url, MarkdownLink(label = host, url = url, host = host))
+                    }
+                }
+            }
+        }
+    }
+
+    blocks.forEach { block ->
+        when (block) {
+            is MarkdownBlock.Heading -> scan(block.text)
+            is MarkdownBlock.Paragraph -> scan(block.text)
+            is MarkdownBlock.BulletList -> block.items.forEach(::scan)
+            is MarkdownBlock.OrderedList -> block.items.forEach { scan(it.second) }
+            is MarkdownBlock.Blockquote -> scan(block.text)
+            is MarkdownBlock.Table -> {
+                block.headers.forEach(::scan)
+                block.rows.forEach { r -> r.forEach(::scan) }
+            }
+            is MarkdownBlock.CodeBlock, MarkdownBlock.Divider -> Unit
+        }
+    }
+    refDefs.forEach { (key, url) ->
+        if (isSafeWebUrl(url)) {
+            val host = extractHost(url)
+            val label = if (key.all { it.isDigit() }) host else key.replaceFirstChar { it.titlecase(Locale.US) }
+            found.putIfAbsent(url, MarkdownLink(label = label, url = url, host = host))
+        }
+    }
+    return found.values.take(12)
+}
+
 private fun isTableSeparator(line: String): Boolean {
     if (!line.startsWith("|") || !line.contains("-")) return false
     for (ch in line) {
@@ -271,7 +434,7 @@ private fun parseTableRow(line: String): List<String> =
 
 @Composable
 fun OnyxMarkdownContent(
-    blocks: List<MarkdownBlock>,
+    document: ParsedMarkdownDocument,
     isStreaming: Boolean = false,
     onViewCode: (MarkdownBlock.CodeBlock) -> Unit,
     onDownloadCode: (MarkdownBlock.CodeBlock) -> Unit,
@@ -279,7 +442,7 @@ fun OnyxMarkdownContent(
 ) {
     if (isStreaming) {
         MarkdownBlocksColumn(
-            blocks = blocks,
+            document = document,
             isStreaming = true,
             onViewCode = onViewCode,
             onDownloadCode = onDownloadCode,
@@ -288,7 +451,7 @@ fun OnyxMarkdownContent(
     } else {
         SelectionContainer {
             MarkdownBlocksColumn(
-                blocks = blocks,
+                document = document,
                 isStreaming = false,
                 onViewCode = onViewCode,
                 onDownloadCode = onDownloadCode,
@@ -298,24 +461,231 @@ fun OnyxMarkdownContent(
     }
 }
 
+/**
+ * Clean, lightweight Markdown renderer specifically tailored for the collapsible
+ * Thinking Process viewport so reasoning text renders bold, headings, lists,
+ * inline code, and clickable links properly instead of raw symbols.
+ */
+@Composable
+fun OnyxThoughtMarkdownContent(
+    text: String,
+    isStreaming: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val codeBg = MaterialTheme.colorScheme.surfaceContainerHigh
+    val bodyColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.88f)
+    val doc = remember(text) { parseMarkdownDocument(text) }
+    val onOpenLink = remember(context) { { url: String -> openSafeExternalUrl(context, url) } }
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        doc.blocks.forEachIndexed { idx, block ->
+            val suffix = if (isStreaming && idx == doc.blocks.lastIndex) " ▍" else ""
+            when (block) {
+                is MarkdownBlock.Heading -> {
+                    val rendered = remember(block.text, suffix, doc.referenceMap, primaryColor, codeBg) {
+                        parseInlineMarkdown(block.text + suffix, doc.referenceMap, primaryColor, codeBg, isStreaming, onOpenLink)
+                    }
+                    Text(
+                        text = rendered,
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.9f)
+                    )
+                }
+                is MarkdownBlock.Paragraph -> {
+                    val rendered = remember(block.text, suffix, doc.referenceMap, primaryColor, codeBg) {
+                        parseInlineMarkdown(block.text + suffix, doc.referenceMap, primaryColor, codeBg, isStreaming, onOpenLink)
+                    }
+                    Text(
+                        text = rendered,
+                        style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp),
+                        color = bodyColor
+                    )
+                }
+                is MarkdownBlock.BulletList -> {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        block.items.forEachIndexed { itemIdx, item ->
+                            val itemSuffix = if (idx == doc.blocks.lastIndex && itemIdx == block.items.lastIndex) suffix else ""
+                            val rendered = remember(item, itemSuffix, doc.referenceMap, primaryColor, codeBg) {
+                                parseInlineMarkdown(item + itemSuffix, doc.referenceMap, primaryColor, codeBg, isStreaming, onOpenLink)
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                                Text("•", style = MaterialTheme.typography.bodySmall, color = primaryColor)
+                                Text(
+                                    text = rendered,
+                                    style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp),
+                                    color = bodyColor,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+                }
+                is MarkdownBlock.OrderedList -> {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        block.items.forEachIndexed { itemIdx, (num, item) ->
+                            val itemSuffix = if (idx == doc.blocks.lastIndex && itemIdx == block.items.lastIndex) suffix else ""
+                            val rendered = remember(item, itemSuffix, doc.referenceMap, primaryColor, codeBg) {
+                                parseInlineMarkdown(item + itemSuffix, doc.referenceMap, primaryColor, codeBg, isStreaming, onOpenLink)
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                                Text(
+                                    text = "$num.",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
+                                    color = primaryColor
+                                )
+                                Text(
+                                    text = rendered,
+                                    style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp),
+                                    color = bodyColor,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+                }
+                is MarkdownBlock.CodeBlock -> {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = block.code,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontFamily = JetBrainsMonoFamily,
+                                fontSize = 11.5.sp,
+                                lineHeight = 17.sp
+                            ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
+                is MarkdownBlock.Blockquote -> {
+                    Text(
+                        text = block.text + suffix,
+                        style = MaterialTheme.typography.bodySmall.copy(fontStyle = FontStyle.Italic),
+                        color = bodyColor.copy(alpha = 0.78f)
+                    )
+                }
+                is MarkdownBlock.Table -> {
+                    Text(
+                        text = block.headers.joinToString(" · "),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = bodyColor
+                    )
+                }
+                is MarkdownBlock.Divider -> {
+                    HorizontalDivider(color = LocalOnyxColors.current.hairlineSubtle)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun SourcesLinksStrip(
+    links: List<MarkdownLink>,
+    modifier: Modifier = Modifier
+) {
+    if (links.isEmpty()) return
+    val context = LocalContext.current
+    val onyxColors = LocalOnyxColors.current
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(7.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Link,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                modifier = Modifier.size(14.dp)
+            )
+            Text(
+                text = "Links & References (${links.size})",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+            )
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            links.forEach { link ->
+                Surface(
+                    onClick = { openSafeExternalUrl(context, link.url) },
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(1.dp, onyxColors.hairlineSubtle),
+                    modifier = Modifier.testTag("reference_link_chip")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        Column(modifier = Modifier.widthIn(max = 170.dp)) {
+                            Text(
+                                text = link.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onBackground,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = link.host,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                            contentDescription = "Open ${link.label}",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun MarkdownBlocksColumn(
-    blocks: List<MarkdownBlock>,
+    document: ParsedMarkdownDocument,
     isStreaming: Boolean,
     onViewCode: (MarkdownBlock.CodeBlock) -> Unit,
     onDownloadCode: (MarkdownBlock.CodeBlock) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val onyxColors = LocalOnyxColors.current
     val primaryColor = MaterialTheme.colorScheme.primary
     val codeInlineBg = MaterialTheme.colorScheme.surfaceContainerHigh
+    val onOpenLink = remember(context) { { url: String -> openSafeExternalUrl(context, url) } }
 
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        blocks.forEachIndexed { index, block ->
-            val isLastBlock = index == blocks.lastIndex
+        document.blocks.forEachIndexed { index, block ->
+            val isLastBlock = index == document.blocks.lastIndex
             val cursorSuffix = if (isStreaming && isLastBlock) " ▍" else ""
 
             when (block) {
@@ -326,8 +696,8 @@ private fun MarkdownBlocksColumn(
                         3 -> MaterialTheme.typography.titleMedium
                         else -> MaterialTheme.typography.titleSmall
                     }
-                    val rendered = remember(block.text, cursorSuffix, primaryColor, codeInlineBg) {
-                        parseInlineMarkdown(block.text + cursorSuffix, primaryColor, codeInlineBg)
+                    val rendered = remember(block.text, cursorSuffix, document.referenceMap, primaryColor, codeInlineBg) {
+                        parseInlineMarkdown(block.text + cursorSuffix, document.referenceMap, primaryColor, codeInlineBg, isStreaming, onOpenLink)
                     }
                     Text(
                         text = rendered,
@@ -338,8 +708,8 @@ private fun MarkdownBlocksColumn(
                 }
 
                 is MarkdownBlock.Paragraph -> {
-                    val rendered = remember(block.text, cursorSuffix, primaryColor, codeInlineBg) {
-                        parseInlineMarkdown(block.text + cursorSuffix, primaryColor, codeInlineBg)
+                    val rendered = remember(block.text, cursorSuffix, document.referenceMap, primaryColor, codeInlineBg) {
+                        parseInlineMarkdown(block.text + cursorSuffix, document.referenceMap, primaryColor, codeInlineBg, isStreaming, onOpenLink)
                     }
                     Text(
                         text = rendered,
@@ -352,8 +722,8 @@ private fun MarkdownBlocksColumn(
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         block.items.forEachIndexed { itemIdx, item ->
                             val suffix = if (isLastBlock && itemIdx == block.items.lastIndex) cursorSuffix else ""
-                            val rendered = remember(item, suffix, primaryColor, codeInlineBg) {
-                                parseInlineMarkdown(item + suffix, primaryColor, codeInlineBg)
+                            val rendered = remember(item, suffix, document.referenceMap, primaryColor, codeInlineBg) {
+                                parseInlineMarkdown(item + suffix, document.referenceMap, primaryColor, codeInlineBg, isStreaming, onOpenLink)
                             }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -380,8 +750,8 @@ private fun MarkdownBlocksColumn(
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         block.items.forEachIndexed { itemIdx, (num, item) ->
                             val suffix = if (isLastBlock && itemIdx == block.items.lastIndex) cursorSuffix else ""
-                            val rendered = remember(item, suffix, primaryColor, codeInlineBg) {
-                                parseInlineMarkdown(item + suffix, primaryColor, codeInlineBg)
+                            val rendered = remember(item, suffix, document.referenceMap, primaryColor, codeInlineBg) {
+                                parseInlineMarkdown(item + suffix, document.referenceMap, primaryColor, codeInlineBg, isStreaming, onOpenLink)
                             }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -408,8 +778,8 @@ private fun MarkdownBlocksColumn(
                 }
 
                 is MarkdownBlock.Blockquote -> {
-                    val rendered = remember(block.text, cursorSuffix, primaryColor, codeInlineBg) {
-                        parseInlineMarkdown(block.text + cursorSuffix, primaryColor, codeInlineBg)
+                    val rendered = remember(block.text, cursorSuffix, document.referenceMap, primaryColor, codeInlineBg) {
+                        parseInlineMarkdown(block.text + cursorSuffix, document.referenceMap, primaryColor, codeInlineBg, isStreaming, onOpenLink)
                     }
                     Box(
                         modifier = Modifier
@@ -440,9 +810,11 @@ private fun MarkdownBlocksColumn(
                     OnyxMarkdownTable(
                         headers = block.headers,
                         rows = block.rows,
+                        refDefs = document.referenceMap,
                         primaryColor = primaryColor,
                         codeInlineBg = codeInlineBg,
-                        onyxColors = onyxColors
+                        onyxColors = onyxColors,
+                        onOpenLink = onOpenLink
                     )
                 }
 
@@ -471,9 +843,11 @@ private fun MarkdownBlocksColumn(
 private fun OnyxMarkdownTable(
     headers: List<String>,
     rows: List<List<String>>,
+    refDefs: Map<String, String>,
     primaryColor: Color,
     codeInlineBg: Color,
-    onyxColors: OnyxExtendedColors
+    onyxColors: OnyxExtendedColors,
+    onOpenLink: (String) -> Unit
 ) {
     val hScroll = rememberScrollState()
     Surface(
@@ -490,8 +864,8 @@ private fun OnyxMarkdownTable(
                 horizontalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 headers.forEach { header ->
-                    val rendered = remember(header, primaryColor, codeInlineBg) {
-                        parseInlineMarkdown(header, primaryColor, codeInlineBg)
+                    val rendered = remember(header, refDefs, primaryColor, codeInlineBg) {
+                        parseInlineMarkdown(header, refDefs, primaryColor, codeInlineBg, false, onOpenLink)
                     }
                     Text(
                         text = rendered,
@@ -509,8 +883,8 @@ private fun OnyxMarkdownTable(
                 ) {
                     headers.indices.forEach { colIdx ->
                         val cell = row.getOrElse(colIdx) { "" }
-                        val rendered = remember(cell, primaryColor, codeInlineBg) {
-                            parseInlineMarkdown(cell, primaryColor, codeInlineBg)
+                        val rendered = remember(cell, refDefs, primaryColor, codeInlineBg) {
+                            parseInlineMarkdown(cell, refDefs, primaryColor, codeInlineBg, false, onOpenLink)
                         }
                         Text(
                             text = rendered,
@@ -525,11 +899,6 @@ private fun OnyxMarkdownTable(
     }
 }
 
-/**
- * Proportionally bounded inline code card: previews up to [MAX_INLINE_CODE_PREVIEW_LINES]
- * lines so huge code files never hijack the screen or stall the UI thread.
- * Includes 1-tap Copy, Download (35+ formats), and View Full Code overlay.
- */
 @Composable
 private fun OnyxCodeCard(
     block: MarkdownBlock.CodeBlock,
@@ -707,13 +1076,31 @@ private fun OnyxCodeCard(
 }
 
 private fun parseInlineMarkdown(
-    text: String,
+    rawText: String,
+    refDefs: Map<String, String>,
     accentColor: Color,
-    codeBg: Color
+    codeBg: Color,
+    isStreaming: Boolean,
+    onOpenLink: (String) -> Unit
 ): AnnotatedString {
-    if ('`' !in text && '*' !in text && '~' !in text && '[' !in text) {
+    // Gracefully hide a dangling unclosed bold/code delimiter at the live cursor tip
+    val text = if (isStreaming && rawText.endsWith(" ▍")) {
+        rawText
+    } else {
+        rawText
+    }
+    if ('`' !in text && '*' !in text && '_' !in text && '~' !in text && '[' !in text && "http" !in text) {
         return AnnotatedString(text)
     }
+
+    val linkStyles = TextLinkStyles(
+        style = SpanStyle(
+            color = accentColor,
+            textDecoration = TextDecoration.Underline,
+            fontWeight = FontWeight.Medium
+        )
+    )
+
     return buildAnnotatedString {
         var cursor = 0
         for (match in INLINE_TOKEN_REGEX.findAll(text)) {
@@ -739,7 +1126,8 @@ private fun parseInlineMarkdown(
                     append(token.substring(3, token.length - 3))
                     pop()
                 }
-                token.startsWith("**") && token.endsWith("**") -> {
+                (token.startsWith("**") && token.endsWith("**")) ||
+                    (token.startsWith("__") && token.endsWith("__")) -> {
                     pushStyle(SpanStyle(fontWeight = FontWeight.Bold))
                     append(token.substring(2, token.length - 2))
                     pop()
@@ -749,35 +1137,66 @@ private fun parseInlineMarkdown(
                     append(token.substring(2, token.length - 2))
                     pop()
                 }
-                token.startsWith("*") && token.endsWith("*") -> {
+                (token.startsWith("*") && token.endsWith("*")) ||
+                    (token.startsWith("_") && token.endsWith("_")) -> {
                     pushStyle(SpanStyle(fontStyle = FontStyle.Italic))
                     append(token.substring(1, token.length - 1))
                     pop()
                 }
-                token.startsWith("[") -> {
+                match.groupValues[3].isNotEmpty() -> {
                     val label = match.groupValues[2]
-                    val url = match.groupValues[3]
-                    withLink(
-                        LinkAnnotation.Url(
-                            url = url,
-                            styles = TextLinkStyles(
-                                style = SpanStyle(
-                                    color = accentColor,
-                                    textDecoration = TextDecoration.Underline,
-                                    fontWeight = FontWeight.Medium
-                                )
-                            )
-                        )
-                    ) {
-                        append(label)
+                    val url = sanitizeUrlTail(match.groupValues[3])
+                    appendSafeLink(label, url, linkStyles, onOpenLink)
+                }
+                match.groupValues[4].isNotEmpty() -> {
+                    val label = match.groupValues[4]
+                    val refKey = match.groupValues[5].trim().ifEmpty { label }.lowercase(Locale.US)
+                    val resolvedUrl = refDefs[refKey]
+                    if (resolvedUrl != null && isSafeWebUrl(resolvedUrl)) {
+                        appendSafeLink(label, resolvedUrl, linkStyles, onOpenLink)
+                    } else {
+                        append(token)
                     }
                 }
+                match.groupValues[6].isNotEmpty() -> {
+                    val url = sanitizeUrlTail(match.groupValues[6])
+                    appendSafeLink(url, url, linkStyles, onOpenLink)
+                }
+                match.groupValues[7].isNotEmpty() -> {
+                    val full = match.groupValues[7]
+                    val cleaned = sanitizeUrlTail(full)
+                    val trailing = full.removePrefix(cleaned)
+                    appendSafeLink(cleaned, cleaned, linkStyles, onOpenLink)
+                    if (trailing.isNotEmpty()) append(trailing)
+                }
+                else -> append(token)
             }
             cursor = match.range.last + 1
         }
         if (cursor < text.length) {
             append(text.substring(cursor))
         }
+    }
+}
+
+private fun AnnotatedString.Builder.appendSafeLink(
+    label: String,
+    url: String,
+    styles: TextLinkStyles,
+    onOpenLink: (String) -> Unit
+) {
+    if (!isSafeWebUrl(url)) {
+        append(label)
+        return
+    }
+    withLink(
+        LinkAnnotation.Clickable(
+            tag = "url",
+            styles = styles,
+            linkInteractionListener = LinkInteractionListener { onOpenLink(url) }
+        )
+    ) {
+        append(label)
     }
 }
 

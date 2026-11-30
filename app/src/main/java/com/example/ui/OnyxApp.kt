@@ -1,10 +1,16 @@
 package com.example.ui
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -12,20 +18,27 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -34,9 +47,16 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.R
+import com.example.data.local.ChatMessageEntity
 import com.example.data.model.AttachmentItem
 import com.example.ui.components.ApiKeysSheet
 import com.example.ui.components.AssistantMessageItem
@@ -46,21 +66,29 @@ import com.example.ui.components.EmptyChatCanvas
 import com.example.ui.components.ImageLightboxOverlay
 import com.example.ui.components.ModelConfigSheet
 import com.example.ui.components.OnyxTopBar
+import com.example.ui.components.PromptActionsSheet
 import com.example.ui.components.ThreadDrawerContent
+import com.example.ui.components.TranslationLanguageSheet
 import com.example.ui.components.UserMessageItem
 import com.example.ui.components.VideoPlayerOverlay
+import com.example.ui.components.VoiceConfigSheet
 import com.example.ui.markdown.MarkdownBlock
+import com.example.ui.theme.LocalOnyxColors
 import kotlinx.coroutines.launch
 
 @Composable
 fun OnyxApp(viewModel: ChatViewModel) {
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val snackbarHostState = remember { SnackbarHostState() }
 
     var showModelSheet by remember { mutableStateOf(false) }
     var showApiKeysSheet by remember { mutableStateOf(false) }
+    var showVoiceConfigSheet by remember { mutableStateOf(false) }
+    var showTranslationSheet by remember { mutableStateOf(false) }
+    var selectedPromptMessage by remember { mutableStateOf<ChatMessageEntity?>(null) }
     var lightboxPath by remember { mutableStateOf<String?>(null) }
     var activeCodeViewer by remember { mutableStateOf<MarkdownBlock.CodeBlock?>(null) }
     var activeVideoPlayer by remember { mutableStateOf<AttachmentItem?>(null) }
@@ -82,10 +110,26 @@ fun OnyxApp(viewModel: ChatViewModel) {
         if (uris.isNotEmpty()) viewModel.addAttachments(uris)
     }
 
+    val audioPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) viewModel.addAttachments(uris)
+    }
+
     val filePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
     ) { uris ->
         if (uris.isNotEmpty()) viewModel.addAttachments(uris)
+    }
+
+    val recordAudioPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            viewModel.startVoiceRecording()
+        } else {
+            viewModel.notify("Microphone permission is needed to record voice clips")
+        }
     }
 
     val saveCodeAsLauncher = rememberLauncherForActivityResult(
@@ -104,7 +148,23 @@ fun OnyxApp(viewModel: ChatViewModel) {
                 type = "text/plain"
                 putExtra(Intent.EXTRA_TEXT, text)
             }
-            context.startActivity(Intent.createChooser(intent, "Share response"))
+            context.startActivity(Intent.createChooser(intent, "Share"))
+        }
+    }
+
+    val handleToggleVoiceRecord: () -> Unit = {
+        if (viewModel.isRecordingVoice.value) {
+            viewModel.stopVoiceRecordingAndAttach()
+        } else {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.RECORD_AUDIO
+            ) == PackageManager.PERMISSION_GRANTED
+            if (granted) {
+                viewModel.startVoiceRecording()
+            } else {
+                recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            }
         }
     }
 
@@ -151,10 +211,16 @@ fun OnyxApp(viewModel: ChatViewModel) {
                         viewModel = viewModel,
                         onOpenApiKeys = { showApiKeysSheet = true },
                         onOpenModelPicker = { showModelSheet = true },
+                        onOpenVoiceConfig = { showVoiceConfigSheet = true },
+                        onOpenTranslationConfig = { showTranslationSheet = true },
+                        onToggleVoiceRecord = handleToggleVoiceRecord,
                         onPickPhotos = {
                             photoPickerLauncher.launch(
                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                             )
+                        },
+                        onPickAudio = {
+                            audioPickerLauncher.launch(arrayOf("audio/*"))
                         },
                         onPickFiles = {
                             filePickerLauncher.launch(
@@ -166,6 +232,7 @@ fun OnyxApp(viewModel: ChatViewModel) {
             ) { innerPadding ->
                 ChatFeedHost(
                     viewModel = viewModel,
+                    onLongPressUserMessage = { selectedPromptMessage = it },
                     onOpenImage = { lightboxPath = it },
                     onOpenVideo = { activeVideoPlayer = it },
                     onViewCode = { activeCodeViewer = it },
@@ -187,6 +254,14 @@ fun OnyxApp(viewModel: ChatViewModel) {
                 apiKeys = apiKeys,
                 onSelectModel = viewModel::selectModel,
                 onSelectThinkingLevel = viewModel::selectThinkingLevel,
+                onOpenVoiceConfig = {
+                    showModelSheet = false
+                    showVoiceConfigSheet = true
+                },
+                onOpenTranslationConfig = {
+                    showModelSheet = false
+                    showTranslationSheet = true
+                },
                 onOpenApiKeys = { showApiKeysSheet = true },
                 onDismiss = { showModelSheet = false }
             )
@@ -198,9 +273,59 @@ fun OnyxApp(viewModel: ChatViewModel) {
                 apiKeys = apiKeys,
                 onSaveSarvamKey = viewModel::saveSarvamKey,
                 onSaveGeminiKey = viewModel::saveGeminiKey,
+                onSaveCloudflareConfig = viewModel::saveCloudflareConfig,
                 onSaveCustomConfig = viewModel::saveCustomApiConfig,
                 onClearProvider = viewModel::clearProviderKey,
                 onDismiss = { showApiKeysSheet = false }
+            )
+        }
+
+        if (showVoiceConfigSheet) {
+            val settings by viewModel.settings.collectAsStateWithLifecycle()
+            VoiceConfigSheet(
+                settings = settings,
+                onApply = viewModel::updateTtsConfig,
+                onDismiss = { showVoiceConfigSheet = false }
+            )
+        }
+
+        if (showTranslationSheet) {
+            val settings by viewModel.settings.collectAsStateWithLifecycle()
+            TranslationLanguageSheet(
+                selectedTargetLang = settings.translationTargetLang,
+                onSelect = viewModel::updateTranslationTargetLang,
+                onDismiss = { showTranslationSheet = false }
+            )
+        }
+
+        selectedPromptMessage?.let { promptMsg ->
+            val threads by viewModel.threads.collectAsStateWithLifecycle()
+            val activeThreadId by viewModel.activeThreadId.collectAsStateWithLifecycle()
+            PromptActionsSheet(
+                message = promptMsg,
+                currentThreadId = activeThreadId,
+                threads = threads,
+                onCopy = { text ->
+                    clipboard.setText(AnnotatedString(text))
+                    viewModel.notify("Prompt copied")
+                },
+                onEditAndResend = { updatedText ->
+                    viewModel.editAndResendPrompt(promptMsg.id, updatedText)
+                },
+                onReuseInComposer = { text ->
+                    viewModel.loadPromptIntoComposer(text)
+                },
+                onMoveToThread = { targetId ->
+                    viewModel.movePromptToChat(promptMsg.id, targetId)
+                },
+                onBranchChat = {
+                    viewModel.branchChatFromMessage(promptMsg.id)
+                },
+                onShare = shareText,
+                onDelete = {
+                    viewModel.deleteMessage(promptMsg.id)
+                },
+                onDismiss = { selectedPromptMessage = null }
             )
         }
 
@@ -286,6 +411,7 @@ private fun ThreadDrawerHost(
 @Composable
 private fun ChatFeedHost(
     viewModel: ChatViewModel,
+    onLongPressUserMessage: (ChatMessageEntity) -> Unit,
     onOpenImage: (String) -> Unit,
     onOpenVideo: (AttachmentItem) -> Unit,
     onViewCode: (MarkdownBlock.CodeBlock) -> Unit,
@@ -294,6 +420,8 @@ private fun ChatFeedHost(
     onShareText: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val onyxColors = LocalOnyxColors.current
+    val scope = rememberCoroutineScope()
     val activeThreadId by viewModel.activeThreadId.collectAsStateWithLifecycle()
     val messages by viewModel.messages.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
@@ -309,6 +437,14 @@ private fun ChatFeedHost(
     LaunchedEffect(activeThreadId, lastMessageId) {
         if (messages.isNotEmpty()) {
             listState.animateScrollToItem(messages.lastIndex)
+        }
+    }
+
+    val showJumpToBottom by remember(messages.size) {
+        derivedStateOf {
+            val total = listState.layoutInfo.totalItemsCount
+            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            total > 2 && lastVisible < total - 1
         }
     }
 
@@ -335,7 +471,7 @@ private fun ChatFeedHost(
         } else {
             LazyColumn(
                 state = listState,
-                contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
+                contentPadding = PaddingValues(top = 8.dp, bottom = 32.dp),
                 modifier = Modifier
                     .fillMaxSize()
                     .widthIn(max = 760.dp)
@@ -349,6 +485,7 @@ private fun ChatFeedHost(
                         UserMessageItem(
                             message = message,
                             onOpenImage = onOpenImage,
+                            onLongPress = onLongPressUserMessage,
                             modifier = Modifier.fillMaxWidth()
                         )
                     } else {
@@ -359,6 +496,7 @@ private fun ChatFeedHost(
                             audioPlayback = audioPlayback,
                             onRegenerate = { viewModel.regenerateMessage(message.id) },
                             onRetryWithModel = { model -> viewModel.retryWithModel(message.id, model) },
+                            onDeleteMessage = { viewModel.deleteMessage(message.id) },
                             onOpenApiKeys = onOpenApiKeys,
                             onShareText = onShareText,
                             onOpenImage = onOpenImage,
@@ -373,6 +511,41 @@ private fun ChatFeedHost(
                     }
                 }
             }
+
+            AnimatedVisibility(
+                visible = showJumpToBottom,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 12.dp)
+            ) {
+                Surface(
+                    onClick = {
+                        scope.launch {
+                            if (messages.isNotEmpty()) {
+                                listState.animateScrollToItem(messages.lastIndex)
+                            }
+                        }
+                    },
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, onyxColors.hairlineStrong),
+                    shadowElevation = 4.dp,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .testTag("jump_to_bottom_button")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = stringResource(R.string.cd_jump_to_bottom),
+                            tint = MaterialTheme.colorScheme.onBackground,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -382,7 +555,11 @@ private fun ChatComposerHost(
     viewModel: ChatViewModel,
     onOpenApiKeys: () -> Unit,
     onOpenModelPicker: () -> Unit,
+    onOpenVoiceConfig: () -> Unit,
+    onOpenTranslationConfig: () -> Unit,
+    onToggleVoiceRecord: () -> Unit,
     onPickPhotos: () -> Unit,
+    onPickAudio: () -> Unit,
     onPickFiles: () -> Unit
 ) {
     val activeThreadId by viewModel.activeThreadId.collectAsStateWithLifecycle()
@@ -390,9 +567,16 @@ private fun ChatComposerHost(
     val apiKeys by viewModel.apiKeys.collectAsStateWithLifecycle()
     val pendingAttachments by viewModel.pendingAttachments.collectAsStateWithLifecycle()
     val activeThreadIds by viewModel.activeThreadIds.collectAsStateWithLifecycle()
+    val isRecordingVoice by viewModel.isRecordingVoice.collectAsStateWithLifecycle()
     val isGenerating = activeThreadId in activeThreadIds
 
     var draft by rememberSaveable(activeThreadId) { mutableStateOf("") }
+
+    LaunchedEffect(Unit) {
+        viewModel.composerPrefill.collect { text ->
+            draft = text
+        }
+    }
 
     ChatComposer(
         draft = draft,
@@ -400,9 +584,10 @@ private fun ChatComposerHost(
         settings = settings,
         pendingAttachments = pendingAttachments,
         isGenerating = isGenerating,
+        isRecordingVoice = isRecordingVoice,
         onSend = {
             if (!apiKeys.isConfigured(settings.model.provider)) {
-                viewModel.notify("Add your ${settings.model.provider.label} API key to send messages")
+                viewModel.notify("Add your ${settings.model.provider.label} credentials to send messages")
                 onOpenApiKeys()
             } else {
                 val text = draft
@@ -412,9 +597,13 @@ private fun ChatComposerHost(
         },
         onStop = viewModel::cancelGeneration,
         onPickPhotos = onPickPhotos,
+        onPickAudio = onPickAudio,
         onPickFiles = onPickFiles,
+        onToggleVoiceRecord = onToggleVoiceRecord,
         onRemoveAttachment = viewModel::removeAttachment,
         onCycleThinkingLevel = viewModel::cycleThinkingLevel,
+        onOpenVoiceConfig = onOpenVoiceConfig,
+        onOpenTranslationConfig = onOpenTranslationConfig,
         onOpenModelPicker = onOpenModelPicker
     )
 }

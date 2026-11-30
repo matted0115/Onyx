@@ -13,9 +13,10 @@ import com.example.data.model.AttachmentType
 import com.example.data.model.ChatSettings
 import com.example.data.model.LiveStreamState
 import com.example.data.model.MessageStatus
-import com.example.data.model.ModelCapability
 import com.example.data.model.ModelProvider
+import com.example.data.model.ModelTask
 import com.example.data.model.ThinkingLevelOption
+import com.example.data.model.TtsCatalog
 import com.example.data.preferences.ApiKeyVault
 import com.example.service.GenerationForegroundService
 import kotlinx.coroutines.CancellationException
@@ -37,8 +38,10 @@ import java.util.concurrent.ConcurrentHashMap
 private const val TAG = "GenerationCoordinator"
 private const val TIMEOUT_STANDARD_MS = 90_000L
 private const val TIMEOUT_DEEP_MS = 180_000L
-private const val UI_EMIT_INTERVAL_MS = 120L
-private const val DB_FLUSH_INTERVAL_MS = 4_000L
+private const val TIMEOUT_MEDIA_MS = 240_000L
+private const val UI_EMIT_INTERVAL_MS = 100L
+private const val DB_FLUSH_INTERVAL_MS = 3_500L
+private const val MAX_CONTEXT_MESSAGES = 40
 
 private val PREVIEW_STRIP_REGEX = Regex("[#*`>\\n]+")
 private val WHITESPACE_REGEX = Regex("\\s+")
@@ -80,23 +83,36 @@ class GenerationCoordinator private constructor(private val appContext: Context)
             val existing = chatDao.getThreadById(threadId)
             val title = existing?.title?.takeIf { it.isNotBlank() && it != "New Chat" }
                 ?: deriveTitle(promptText, attachments)
+            val preview = promptText.trim().ifBlank { attachments.firstOrNull()?.displayName ?: "Attachment" }
 
-            chatDao.upsertThread(
-                existing?.copy(
-                    title = title,
-                    modelId = settings.model.modelId,
-                    isGenerating = true,
-                    updatedAt = now
-                ) ?: ChatThreadEntity(
-                    id = threadId,
-                    title = title,
-                    modelId = settings.model.modelId,
-                    lastPreview = promptText.ifBlank { attachments.firstOrNull()?.displayName ?: "Attachment" },
-                    isGenerating = true,
-                    createdAt = now,
-                    updatedAt = now
+            // SAFE non-cascading thread upsert: IGNORE insert + UPDATE never deletes parent row!
+            if (existing == null) {
+                chatDao.insertThreadIfAbsent(
+                    ChatThreadEntity(
+                        id = threadId,
+                        title = title,
+                        modelId = settings.model.modelId,
+                        lastPreview = preview,
+                        isGenerating = true,
+                        createdAt = now,
+                        updatedAt = now
+                    )
                 )
-            )
+            } else {
+                chatDao.updateThreadForSend(
+                    threadId = threadId,
+                    title = title,
+                    modelId = settings.model.modelId,
+                    isGenerating = true,
+                    updatedAt = now,
+                    lastPreview = preview
+                )
+            }
+
+            // Guarantee monotonically increasing timestamps even if messages are sent within 1ms
+            val existingLastTs = chatDao.getMessagesOnce(threadId).lastOrNull()?.timestamp ?: 0L
+            val userTs = maxOf(now, existingLastTs + 2L)
+            val assistantTs = userTs + 1L
 
             val userMsgId = UUID.randomUUID().toString()
             val assistantMsgId = UUID.randomUUID().toString()
@@ -111,7 +127,7 @@ class GenerationCoordinator private constructor(private val appContext: Context)
                     modelId = settings.model.modelId,
                     thinkingLevel = effectiveThinking.key,
                     status = MessageStatus.SENT.name,
-                    timestamp = now
+                    timestamp = userTs
                 )
             )
 
@@ -125,7 +141,7 @@ class GenerationCoordinator private constructor(private val appContext: Context)
                     modelId = settings.model.modelId,
                     thinkingLevel = effectiveThinking.key,
                     status = MessageStatus.GENERATING.name,
-                    timestamp = now + 1L
+                    timestamp = assistantTs
                 )
             )
 
@@ -133,6 +149,165 @@ class GenerationCoordinator private constructor(private val appContext: Context)
         }
 
         registerJob(threadId, job, settings.model.shortName)
+    }
+
+    /**
+     * Edits a previously sent user prompt in-place, removes subsequent replies in the branch,
+     * and generates a fresh response while keeping all earlier turns in the conversation intact.
+     */
+    fun editAndResendMessage(
+        threadId: String,
+        userMessageId: String,
+        newContent: String,
+        settings: ChatSettings
+    ) {
+        val cleaned = newContent.trim()
+        if (cleaned.isEmpty()) return
+        activeJobs[threadId]?.cancel()
+        val effectiveThinking = settings.effectiveThinkingLevel
+
+        val job = scope.launch {
+            val target = chatDao.getMessageById(userMessageId) ?: return@launch
+            val now = System.currentTimeMillis()
+            chatDao.updateMessageContent(userMessageId, cleaned)
+            chatDao.deleteMessagesAfter(threadId, target.timestamp)
+
+            val assistantMsgId = UUID.randomUUID().toString()
+            chatDao.upsertMessage(
+                ChatMessageEntity(
+                    id = assistantMsgId,
+                    threadId = threadId,
+                    role = "model",
+                    content = "",
+                    thoughtProcess = "",
+                    modelId = settings.model.modelId,
+                    thinkingLevel = effectiveThinking.key,
+                    status = MessageStatus.GENERATING.name,
+                    timestamp = maxOf(now, target.timestamp + 1L)
+                )
+            )
+
+            val existing = chatDao.getThreadById(threadId)
+            val title = existing?.title?.takeIf { it.isNotBlank() && it != "New Chat" }
+                ?: deriveTitle(cleaned, emptyList())
+            chatDao.updateThreadForSend(
+                threadId = threadId,
+                title = title,
+                modelId = settings.model.modelId,
+                isGenerating = true,
+                updatedAt = now,
+                lastPreview = cleaned.take(120)
+            )
+
+            executeGeneration(threadId, assistantMsgId, settings)
+        }
+
+        registerJob(threadId, job, settings.model.shortName)
+    }
+
+    /**
+     * Moves a user prompt (and its immediately paired assistant reply, if present) into
+     * another existing thread or a newly created thread. Returns the destination thread ID.
+     */
+    suspend fun movePromptToThread(
+        sourceThreadId: String,
+        userMessageId: String,
+        targetThreadId: String?,
+        currentModelId: String
+    ): String {
+        val sourceMessages = chatDao.getMessagesOnce(sourceThreadId)
+        val idx = sourceMessages.indexOfFirst { it.id == userMessageId }
+        if (idx < 0) return targetThreadId ?: sourceThreadId
+        val userMsg = sourceMessages[idx]
+        val pairedReply = sourceMessages.getOrNull(idx + 1)?.takeIf { it.role == "model" }
+
+        val now = System.currentTimeMillis()
+        val destId = targetThreadId ?: UUID.randomUUID().toString()
+        val existingDest = chatDao.getThreadById(destId)
+        if (existingDest == null) {
+            chatDao.insertThreadIfAbsent(
+                ChatThreadEntity(
+                    id = destId,
+                    title = deriveTitle(userMsg.content, AttachmentJsonCodec.decode(userMsg.attachmentsJson)),
+                    modelId = currentModelId,
+                    lastPreview = userMsg.content.take(120),
+                    isGenerating = false,
+                    createdAt = now,
+                    updatedAt = now
+                )
+            )
+        }
+
+        val destLastTs = chatDao.getMessagesOnce(destId).lastOrNull()?.timestamp ?: 0L
+        val movedUserTs = maxOf(now, destLastTs + 2L)
+        chatDao.moveMessageToThread(userMsg.id, destId, movedUserTs)
+        if (pairedReply != null) {
+            chatDao.moveMessageToThread(pairedReply.id, destId, movedUserTs + 1L)
+        }
+
+        val destPreview = (pairedReply?.content?.takeIf { it.isNotBlank() } ?: userMsg.content).take(120)
+        chatDao.updateThreadGenerationState(destId, false, now, destPreview)
+
+        // Update source thread preview or clean up if now empty
+        val remaining = chatDao.getMessagesOnce(sourceThreadId)
+        if (remaining.isEmpty()) {
+            chatDao.deleteThread(sourceThreadId)
+        } else {
+            val lastRem = remaining.last().content.take(120)
+            chatDao.updateThreadGenerationState(sourceThreadId, false, now, lastRem)
+        }
+        return destId
+    }
+
+    /**
+     * Branches the conversation from the start through [upToMessageId] into a fresh chat thread
+     * so the user can explore an alternate direction without losing the original chat.
+     */
+    suspend fun branchConversation(
+        sourceThreadId: String,
+        upToMessageId: String,
+        currentModelId: String
+    ): String {
+        val sourceMessages = chatDao.getMessagesOnce(sourceThreadId)
+        val idx = sourceMessages.indexOfFirst { it.id == upToMessageId }
+        val slice = if (idx >= 0) sourceMessages.take(idx + 1) else sourceMessages
+        val now = System.currentTimeMillis()
+        val newThreadId = UUID.randomUUID().toString()
+        val firstPrompt = slice.firstOrNull { it.role == "user" }?.content.orEmpty()
+        val sourceThread = chatDao.getThreadById(sourceThreadId)
+        val title = sourceThread?.title?.let { "Branch · $it" }?.take(44)
+            ?: deriveTitle(firstPrompt, emptyList())
+
+        chatDao.insertThreadIfAbsent(
+            ChatThreadEntity(
+                id = newThreadId,
+                title = title,
+                modelId = currentModelId,
+                lastPreview = slice.lastOrNull()?.content?.take(120).orEmpty(),
+                isGenerating = false,
+                createdAt = now,
+                updatedAt = now
+            )
+        )
+
+        slice.forEachIndexed { offset, msg ->
+            chatDao.upsertMessage(
+                msg.copy(
+                    id = UUID.randomUUID().toString(),
+                    threadId = newThreadId,
+                    timestamp = now + offset.toLong()
+                )
+            )
+        }
+        return newThreadId
+    }
+
+    suspend fun deleteMessage(threadId: String, messageId: String) {
+        chatDao.deleteMessage(messageId)
+        val remaining = chatDao.getMessagesOnce(threadId)
+        if (remaining.isEmpty()) {
+            chatDao.deleteThread(threadId)
+        }
     }
 
     fun regenerateMessage(
@@ -249,16 +424,17 @@ class GenerationCoordinator private constructor(private val appContext: Context)
             }
         }
 
-        // Strict throttle on BOTH thought chunks and answer chunks so Sarvam/Gemini thinking
-        // tokens never flood the UI thread or cause layout bouncing.
+        // Strict throttle on BOTH thought chunks and answer chunks so live Markdown renders
+        // smoothly at ~10Hz without ever flooding Compose or causing layout bounce.
         val onDelta: (String, String) -> Unit = { thoughtChunk, answerChunk ->
             if (thoughtChunk.isNotEmpty() || answerChunk.isNotEmpty()) {
                 val firstToken = thoughtBuilder.isEmpty() && answerBuilder.isEmpty()
+                val firstAnswerToken = answerBuilder.isEmpty() && answerChunk.isNotEmpty()
                 if (thoughtChunk.isNotEmpty()) thoughtBuilder.append(thoughtChunk)
                 if (answerChunk.isNotEmpty()) answerBuilder.append(answerChunk)
 
                 val now = System.currentTimeMillis()
-                if (firstToken || now - lastUiEmitAt >= UI_EMIT_INTERVAL_MS) {
+                if (firstToken || firstAnswerToken || now - lastUiEmitAt >= UI_EMIT_INTERVAL_MS) {
                     lastUiEmitAt = now
                     val tht = thoughtBuilder.toString()
                     val ans = answerBuilder.toString()
@@ -290,21 +466,25 @@ class GenerationCoordinator private constructor(private val appContext: Context)
             val history = normalizeTurns(if (targetIdx >= 0) allMessages.take(targetIdx) else allMessages)
             if (history.isEmpty()) throw IllegalStateException("No prompt found.")
 
-            val lastUserPrompt = history.lastOrNull { it.role == "user" }?.content.orEmpty()
-                .ifBlank { "Hello from Onyx." }
+            val lastUserMsg = history.lastOrNull { it.role == "user" }
+            val lastUserPrompt = lastUserMsg?.content.orEmpty().ifBlank { "Hello." }
+            val lastUserAttachments = AttachmentJsonCodec.decode(lastUserMsg?.attachmentsJson)
             val keys = apiKeyVault.config.value
             val effectiveThinking = settings.effectiveThinkingLevel
 
             val timeoutMs = when {
-                effectiveThinking == ThinkingLevelOption.HIGH || effectiveThinking == ThinkingLevelOption.XHIGH -> TIMEOUT_DEEP_MS
+                settings.model.task in setOf(ModelTask.TEXT_TO_VIDEO, ModelTask.TEXT_TO_IMAGE, ModelTask.IMAGE_TO_IMAGE) ->
+                    TIMEOUT_MEDIA_MS
+                effectiveThinking == ThinkingLevelOption.HIGH || effectiveThinking == ThinkingLevelOption.XHIGH ->
+                    TIMEOUT_DEEP_MS
                 else -> TIMEOUT_STANDARD_MS
             }
 
             var generatedAttachment: AttachmentItem? = null
 
             withTimeout(timeoutMs) {
-                when (settings.model.capability) {
-                    ModelCapability.CHAT -> {
+                when (settings.model.task) {
+                    ModelTask.CHAT -> {
                         when (settings.model.provider) {
                             ModelProvider.SARVAM -> {
                                 val sarvamMessages = buildSarvamMessages(history)
@@ -329,6 +509,17 @@ class GenerationCoordinator private constructor(private val appContext: Context)
                                 )
                             }
 
+                            ModelProvider.CLOUDFLARE -> {
+                                val cfMessages = buildOpenAiMessages(history)
+                                CloudflareAiClient.streamChat(
+                                    accountId = keys.cloudflareAccountId,
+                                    apiToken = keys.cloudflareApiToken,
+                                    modelId = settings.model.modelId,
+                                    messages = cfMessages,
+                                    onDelta = onDelta
+                                )
+                            }
+
                             ModelProvider.CUSTOM -> {
                                 val openAiMessages = buildOpenAiMessages(history)
                                 OpenAiCompatClient.streamChat(
@@ -342,18 +533,127 @@ class GenerationCoordinator private constructor(private val appContext: Context)
                         }
                     }
 
-                    ModelCapability.AUDIO -> {
+                    ModelTask.VISION -> {
+                        val imageAtt = findLatestAttachment(history, AttachmentType.IMAGE)
+                            ?: throw IllegalStateException("Attach an image using + before asking Moondream to analyze it.")
+                        val (bytes, mime) = mediaProcessor.encodeImageForGemini(imageAtt.localFilePath)
+                        val resultText = CloudflareAiClient.runImageToText(
+                            accountId = keys.cloudflareAccountId,
+                            apiToken = keys.cloudflareApiToken,
+                            modelId = settings.model.modelId,
+                            promptText = lastUserMsg?.content.orEmpty(),
+                            imageBytes = bytes,
+                            imageMime = mime,
+                            onStatus = ::updateStatusNote
+                        )
+                        onDelta("", resultText)
+                    }
+
+                    ModelTask.TRANSLATION -> {
+                        val translated = CloudflareAiClient.runTranslation(
+                            accountId = keys.cloudflareAccountId,
+                            apiToken = keys.cloudflareApiToken,
+                            modelId = settings.model.modelId,
+                            promptText = lastUserPrompt,
+                            targetLangOverride = settings.translationTargetLang,
+                            onStatus = ::updateStatusNote
+                        )
+                        onDelta("", translated)
+                    }
+
+                    ModelTask.TEXT_TO_IMAGE -> {
+                        val result = CloudflareAiClient.generateImage(
+                            accountId = keys.cloudflareAccountId,
+                            apiToken = keys.cloudflareApiToken,
+                            modelId = settings.model.modelId,
+                            promptText = lastUserPrompt,
+                            sourceImage = null,
+                            onStatus = ::updateStatusNote
+                        )
+                        generatedAttachment = mediaProcessor.saveGeneratedMedia(
+                            bytes = result.mediaBytes,
+                            type = AttachmentType.IMAGE,
+                            extension = result.extension,
+                            displayName = result.suggestedName,
+                            mimeType = result.mimeType
+                        )
+                        answerBuilder.append(result.text)
+                    }
+
+                    ModelTask.IMAGE_TO_IMAGE -> {
+                        val imageAtt = findLatestAttachment(history, AttachmentType.IMAGE)
+                            ?: throw IllegalStateException("Attach a source photo using + to edit with FLUX Fill Pro.")
+                        val sourceEncoded = mediaProcessor.encodeImageForGemini(imageAtt.localFilePath)
+                        val result = CloudflareAiClient.generateImage(
+                            accountId = keys.cloudflareAccountId,
+                            apiToken = keys.cloudflareApiToken,
+                            modelId = settings.model.modelId,
+                            promptText = lastUserPrompt,
+                            sourceImage = sourceEncoded,
+                            onStatus = ::updateStatusNote
+                        )
+                        generatedAttachment = mediaProcessor.saveGeneratedMedia(
+                            bytes = result.mediaBytes,
+                            type = AttachmentType.IMAGE,
+                            extension = result.extension,
+                            displayName = result.suggestedName,
+                            mimeType = result.mimeType
+                        )
+                        answerBuilder.append(result.text)
+                    }
+
+                    ModelTask.TEXT_TO_VIDEO -> {
+                        val refAtt = lastUserAttachments.firstOrNull { it.type == AttachmentType.IMAGE }
+                            ?.takeIf { File(it.localFilePath).exists() }
+                        val refEncoded = refAtt?.let { mediaProcessor.encodeImageForGemini(it.localFilePath) }
+                        val result = CloudflareAiClient.generateVideo(
+                            accountId = keys.cloudflareAccountId,
+                            apiToken = keys.cloudflareApiToken,
+                            modelId = settings.model.modelId,
+                            promptText = lastUserPrompt,
+                            referenceImage = refEncoded,
+                            onStatus = ::updateStatusNote
+                        )
+                        generatedAttachment = mediaProcessor.saveGeneratedMedia(
+                            bytes = result.mediaBytes,
+                            type = AttachmentType.VIDEO,
+                            extension = result.extension,
+                            displayName = result.suggestedName,
+                            mimeType = result.mimeType
+                        )
+                        answerBuilder.append(result.text)
+                    }
+
+                    ModelTask.TTS -> {
+                        val langLabel = TtsCatalog.languagesFor(settings.model)
+                            .firstOrNull { it.code == settings.ttsLanguageCode }?.label.orEmpty()
                         val result = when (settings.model.provider) {
                             ModelProvider.SARVAM -> SarvamClient.generateAudio(
                                 apiKey = keys.sarvamApiKey,
                                 modelId = settings.model.modelId,
                                 promptText = lastUserPrompt,
+                                languageMode = settings.ttsLanguageMode,
+                                languageCode = settings.ttsLanguageCode,
+                                voiceId = settings.ttsVoiceId,
+                                onStatus = ::updateStatusNote
+                            )
+                            ModelProvider.CLOUDFLARE -> CloudflareAiClient.generateAudio(
+                                accountId = keys.cloudflareAccountId,
+                                apiToken = keys.cloudflareApiToken,
+                                modelId = settings.model.modelId,
+                                promptText = lastUserPrompt,
+                                languageMode = settings.ttsLanguageMode,
+                                languageCode = settings.ttsLanguageCode,
+                                voiceId = settings.ttsVoiceId,
                                 onStatus = ::updateStatusNote
                             )
                             else -> GeminiRestClient.generateAudio(
                                 apiKey = keys.geminiApiKey,
                                 modelId = settings.model.modelId,
                                 promptText = lastUserPrompt,
+                                languageMode = settings.ttsLanguageMode,
+                                languageLabel = langLabel,
+                                voiceName = settings.ttsVoiceId,
                                 onStatus = ::updateStatusNote
                             )
                         }
@@ -365,6 +665,22 @@ class GenerationCoordinator private constructor(private val appContext: Context)
                             mimeType = result.mimeType
                         )
                         answerBuilder.append(result.text)
+                    }
+
+                    ModelTask.STT -> {
+                        val audioAtt = findLatestAttachment(history, AttachmentType.AUDIO)
+                            ?: throw IllegalStateException("Tap the Mic button to record or attach an audio file to transcribe.")
+                        val audioBytes = mediaProcessor.readBytes(audioAtt.localFilePath)
+                        val transcript = CloudflareAiClient.transcribeAudio(
+                            accountId = keys.cloudflareAccountId,
+                            apiToken = keys.cloudflareApiToken,
+                            modelId = settings.model.modelId,
+                            audioBytes = audioBytes,
+                            audioMime = audioAtt.mimeType,
+                            promptHint = lastUserMsg?.content.orEmpty(),
+                            onStatus = ::updateStatusNote
+                        )
+                        onDelta("", transcript)
                     }
                 }
             }
@@ -387,7 +703,7 @@ class GenerationCoordinator private constructor(private val appContext: Context)
                     else -> ""
                 }
                 val preview = safeAnswer.replace(PREVIEW_STRIP_REGEX, " ").trim().take(120)
-                    .ifBlank { generatedAttachment?.displayName ?: "Audio generated" }
+                    .ifBlank { generatedAttachment?.displayName ?: "Media generated" }
                 chatDao.updateMessageProgress(
                     messageId = assistantMessageId,
                     content = safeAnswer,
@@ -412,8 +728,17 @@ class GenerationCoordinator private constructor(private val appContext: Context)
         }
     }
 
+    private fun findLatestAttachment(history: List<ChatMessageEntity>, type: AttachmentType): AttachmentItem? {
+        for (msg in history.asReversed()) {
+            val found = AttachmentJsonCodec.decode(msg.attachmentsJson)
+                .firstOrNull { it.type == type && File(it.localFilePath).exists() }
+            if (found != null) return found
+        }
+        return null
+    }
+
     private suspend fun buildSarvamMessages(history: List<ChatMessageEntity>): List<SarvamChatMessage> {
-        val windowed = if (history.size > 16) history.takeLast(16) else history
+        val windowed = if (history.size > MAX_CONTEXT_MESSAGES) history.takeLast(MAX_CONTEXT_MESSAGES) else history
         val lastUserIdx = windowed.indexOfLast { it.role == "user" }
         return windowed.mapIndexed { idx, msg ->
             val role = if (msg.role == "user") "user" else "assistant"
@@ -434,7 +759,7 @@ class GenerationCoordinator private constructor(private val appContext: Context)
     }
 
     private suspend fun buildGeminiTurns(history: List<ChatMessageEntity>): List<GeminiTurn> {
-        val windowed = if (history.size > 16) history.takeLast(16) else history
+        val windowed = if (history.size > MAX_CONTEXT_MESSAGES) history.takeLast(MAX_CONTEXT_MESSAGES) else history
         val lastUserIdx = windowed.indexOfLast { it.role == "user" }
         return windowed.mapIndexed { idx, msg ->
             val attachments = AttachmentJsonCodec.decode(msg.attachmentsJson)
@@ -490,7 +815,7 @@ class GenerationCoordinator private constructor(private val appContext: Context)
     }
 
     private suspend fun buildOpenAiMessages(history: List<ChatMessageEntity>): List<OpenAiChatMessage> {
-        val windowed = if (history.size > 16) history.takeLast(16) else history
+        val windowed = if (history.size > MAX_CONTEXT_MESSAGES) history.takeLast(MAX_CONTEXT_MESSAGES) else history
         val lastUserIdx = windowed.indexOfLast { it.role == "user" }
         return windowed.mapIndexed { idx, msg ->
             val role = if (msg.role == "user") "user" else "assistant"
@@ -567,7 +892,10 @@ class GenerationCoordinator private constructor(private val appContext: Context)
             if (normalized.isEmpty()) {
                 if (msg.role == "user") normalized.add(msg)
             } else if (normalized.last().role == msg.role) {
-                normalized[normalized.lastIndex] = msg
+                // Merge consecutive same-role messages (e.g. moved prompts) instead of dropping context!
+                val prev = normalized.last()
+                val mergedContent = listOf(prev.content, msg.content).filter { it.isNotBlank() }.joinToString("\n\n")
+                normalized[normalized.lastIndex] = msg.copy(content = mergedContent)
             } else {
                 normalized.add(msg)
             }

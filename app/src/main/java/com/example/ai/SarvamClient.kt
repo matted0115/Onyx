@@ -2,6 +2,7 @@ package com.example.ai
 
 import android.util.Base64
 import com.example.data.model.ThinkingLevelOption
+import com.example.data.model.TtsLanguageMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -23,6 +24,11 @@ object SarvamClient {
     private const val ENDPOINT_CHAT_V2 = "https://api.sarvam.ai/v2/chat/completions"
     private const val ENDPOINT_TTS = "https://api.sarvam.ai/text-to-speech"
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
+    private val V3_CLASSIC_SPEAKERS = setOf(
+        "shubh", "aditya", "ritu", "priya", "neha", "rahul", "pooja", "rohan", "simran",
+        "kavya", "amit", "dev", "ishita", "shreya", "ratan", "varun", "manan", "sumit",
+        "roopa", "kabir", "aayan", "ashutosh", "advait"
+    )
 
     suspend fun streamChat(
         apiKey: String,
@@ -68,20 +74,35 @@ object SarvamClient {
         apiKey: String,
         modelId: String,
         promptText: String,
+        languageMode: TtsLanguageMode = TtsLanguageMode.AUTO,
+        languageCode: String = "",
+        voiceId: String = "",
         onStatus: (String) -> Unit
     ): GeneratedMediaResult = withContext(Dispatchers.IO) {
         val cleanKey = requireSarvamKey(apiKey)
         onStatus("Synthesizing Sarvam voice…")
 
         val text = promptText.trim().take(2400)
-        val langCode = detectIndicLanguageCode(text)
+        val resolvedLang = if (languageMode == TtsLanguageMode.MANUAL && languageCode.isNotBlank()) {
+            languageCode.trim()
+        } else {
+            detectIndicLanguageCode(text)
+        }
+        val cleanVoice = voiceId.trim()
+        val useV3Directly = cleanVoice in V3_CLASSIC_SPEAKERS
+        val targetModel = if (useV3Directly) "bulbul:v3" else modelId
+        val targetSpeaker = when {
+            cleanVoice.isNotBlank() -> cleanVoice
+            targetModel == "bulbul:v3" -> "shubh"
+            else -> "simran_en_customer"
+        }
 
         try {
-            executeTtsRequest(cleanKey, modelId, text, langCode, speaker = "simran_en_customer")
+            executeTtsRequest(cleanKey, targetModel, text, resolvedLang, speaker = targetSpeaker)
         } catch (e: ProviderHttpException) {
-            // Automatic fallback to stable bulbul:v3 if v4-flash speaker/tier rejects
-            if (e.code == 400 || e.code == 404) {
-                executeTtsRequest(cleanKey, "bulbul:v3", text, langCode, speaker = "shubh")
+            if ((e.code == 400 || e.code == 404) && targetModel != "bulbul:v3") {
+                val fallbackSpeaker = if (cleanVoice in V3_CLASSIC_SPEAKERS) cleanVoice else "shubh"
+                executeTtsRequest(cleanKey, "bulbul:v3", text, resolvedLang, speaker = fallbackSpeaker)
             } else {
                 throw e
             }
@@ -125,7 +146,7 @@ object SarvamClient {
                 }
                 val bytes = Base64.decode(b64, Base64.DEFAULT)
                 return GeneratedMediaResult(
-                    text = "Generated Sarvam speech ($languageCode).",
+                    text = "Generated Sarvam speech ($languageCode · $speaker).",
                     mediaBytes = bytes,
                     mimeType = "audio/wav",
                     extension = "wav",

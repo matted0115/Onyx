@@ -24,11 +24,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AudioFile
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.Translate
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Stop
@@ -62,6 +67,8 @@ import com.example.data.model.AttachmentItem
 import com.example.data.model.AttachmentType
 import com.example.data.model.ChatSettings
 import com.example.data.model.ModelCapability
+import com.example.data.model.ModelTask
+import com.example.data.model.TtsLanguageMode
 import com.example.ui.theme.LocalOnyxColors
 import java.io.File
 
@@ -72,12 +79,17 @@ fun ChatComposer(
     settings: ChatSettings,
     pendingAttachments: List<AttachmentItem>,
     isGenerating: Boolean,
+    isRecordingVoice: Boolean,
     onSend: () -> Unit,
     onStop: () -> Unit,
     onPickPhotos: () -> Unit,
+    onPickAudio: () -> Unit,
     onPickFiles: () -> Unit,
+    onToggleVoiceRecord: () -> Unit,
     onRemoveAttachment: (String) -> Unit,
     onCycleThinkingLevel: () -> Unit,
+    onOpenVoiceConfig: () -> Unit,
+    onOpenTranslationConfig: () -> Unit,
     onOpenModelPicker: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -85,10 +97,16 @@ fun ChatComposer(
     val haptics = LocalHapticFeedback.current
     var showAttachMenu by remember { mutableStateOf(false) }
 
-    val canSend = draft.isNotBlank() || pendingAttachments.isNotEmpty()
-    val placeholderText = when (settings.model.capability) {
-        ModelCapability.AUDIO -> "Type text to turn into speech…"
-        ModelCapability.CHAT -> stringResource(R.string.composer_placeholder)
+    val canSend = (draft.isNotBlank() || pendingAttachments.isNotEmpty()) && !isRecordingVoice
+    val placeholderText = when (settings.model.task) {
+        ModelTask.CHAT -> stringResource(R.string.composer_placeholder)
+        ModelTask.VISION -> "Attach a photo and ask what's inside…"
+        ModelTask.TRANSLATION -> "Enter text to translate…"
+        ModelTask.TEXT_TO_IMAGE -> "Describe the image to generate…"
+        ModelTask.IMAGE_TO_IMAGE -> "Attach a photo and describe the edit…"
+        ModelTask.TEXT_TO_VIDEO -> "Describe the video scene and motion…"
+        ModelTask.TTS -> "Type text to turn into speech…"
+        ModelTask.STT -> if (isRecordingVoice) "Recording audio… tap stop when done" else "Record voice or attach audio to transcribe…"
     }
 
     Column(
@@ -101,9 +119,16 @@ fun ChatComposer(
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Surface(
-            shape = RoundedCornerShape(26.dp),
+            shape = RoundedCornerShape(24.dp),
             color = MaterialTheme.colorScheme.surfaceContainer,
-            border = BorderStroke(1.dp, onyxColors.hairlineStrong.copy(alpha = 0.6f)),
+            border = BorderStroke(
+                1.dp,
+                if (isRecordingVoice) {
+                    MaterialTheme.colorScheme.error.copy(alpha = 0.65f)
+                } else {
+                    onyxColors.hairlineStrong.copy(alpha = 0.65f)
+                }
+            ),
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 760.dp)
@@ -135,7 +160,9 @@ fun ChatComposer(
                         Text(
                             text = placeholderText,
                             style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                     BasicTextField(
@@ -185,7 +212,7 @@ fun ChatComposer(
                             DropdownMenuItem(
                                 text = {
                                     Text(
-                                        text = if (settings.model.supportsImageInput) "Photos" else "Photos (Gemini / Custom)",
+                                        text = "Photos",
                                         style = MaterialTheme.typography.bodyMedium
                                     )
                                 },
@@ -199,6 +226,25 @@ fun ChatComposer(
                                 onClick = {
                                     showAttachMenu = false
                                     onPickPhotos()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = "Audio file",
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Outlined.AudioFile,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                },
+                                onClick = {
+                                    showAttachMenu = false
+                                    onPickAudio()
                                 }
                             )
                             DropdownMenuItem(
@@ -223,74 +269,214 @@ fun ChatComposer(
                         }
                     }
 
-                    if (settings.model.supportsThinking) {
-                        val activeTier = settings.effectiveThinkingLevel
-                        Surface(
-                            onClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onCycleThinkingLevel()
-                            },
-                            shape = RoundedCornerShape(999.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            border = BorderStroke(1.dp, onyxColors.hairlineSubtle),
-                            modifier = Modifier
-                                .height(36.dp)
-                                .testTag("thinking_cycle_chip")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 13.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    // Contextual primary control pill
+                    val accent = onyxColors.providerAccent(settings.model.provider)
+                    when {
+                        settings.model.supportsThinking -> {
+                            val activeTier = settings.effectiveThinkingLevel
+                            Surface(
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onCycleThinkingLevel()
+                                },
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                border = BorderStroke(1.dp, onyxColors.hairlineSubtle),
+                                modifier = Modifier
+                                    .height(36.dp)
+                                    .testTag("thinking_cycle_chip")
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(6.dp)
-                                        .clip(CircleShape)
-                                        .background(onyxColors.thinkingAccent)
-                                )
-                                Text(
-                                    text = "Think: ${activeTier.displayName}",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onBackground
-                                )
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 13.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(6.dp)
+                                            .clip(CircleShape)
+                                            .background(onyxColors.thinkingAccent)
+                                    )
+                                    Text(
+                                        text = "Think · ${activeTier.displayName}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onBackground,
+                                        maxLines = 1
+                                    )
+                                }
                             }
                         }
-                    } else {
-                        val cap = settings.model.capability
-                        val accent = onyxColors.providerAccent(settings.model.provider)
-                        Surface(
-                            onClick = onOpenModelPicker,
-                            shape = RoundedCornerShape(999.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            border = BorderStroke(1.dp, accent.copy(alpha = 0.4f)),
-                            modifier = Modifier
-                                .height(36.dp)
-                                .testTag("capability_mode_chip")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 13.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+
+                        settings.model.isTts -> {
+                            val label = buildString {
+                                append("Voice · ")
+                                when {
+                                    settings.ttsVoiceId.isNotBlank() && settings.ttsLanguageMode == TtsLanguageMode.MANUAL && settings.ttsLanguageCode.isNotBlank() ->
+                                        append("${settings.ttsVoiceId.substringBefore('_').replaceFirstChar { it.uppercase() }} (${settings.ttsLanguageCode})")
+                                    settings.ttsVoiceId.isNotBlank() ->
+                                        append(settings.ttsVoiceId.substringBefore('_').replaceFirstChar { it.uppercase() })
+                                    settings.ttsLanguageMode == TtsLanguageMode.MANUAL && settings.ttsLanguageCode.isNotBlank() ->
+                                        append(settings.ttsLanguageCode)
+                                    else -> append("Auto")
+                                }
+                            }
+                            Surface(
+                                onClick = onOpenVoiceConfig,
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (settings.hasCustomTtsSelection) accent.copy(alpha = 0.55f) else onyxColors.hairlineSubtle
+                                ),
+                                modifier = Modifier
+                                    .height(36.dp)
+                                    .testTag("composer_voice_config_chip")
                             ) {
-                                Icon(
-                                    imageVector = when (cap) {
-                                        ModelCapability.AUDIO -> Icons.Outlined.GraphicEq
-                                        ModelCapability.CHAT -> Icons.Outlined.AutoAwesome
-                                    },
-                                    contentDescription = null,
-                                    tint = accent,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Text(
-                                    text = cap.label,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onBackground
-                                )
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Tune,
+                                        contentDescription = null,
+                                        tint = accent,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onBackground,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.widthIn(max = 160.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        settings.model.isTranslation -> {
+                            val targetLabel = settings.translationTargetLang
+                                .takeIf { it.isNotBlank() }
+                                ?.replaceFirstChar { it.uppercase() }
+                                ?: "Auto"
+                            Surface(
+                                onClick = onOpenTranslationConfig,
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                border = BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
+                                modifier = Modifier
+                                    .height(36.dp)
+                                    .testTag("composer_translation_chip")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Translate,
+                                        contentDescription = null,
+                                        tint = accent,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Text(
+                                        text = "To · $targetLabel",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onBackground,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+
+                        else -> {
+                            val cap = settings.model.capability
+                            val modeLabel = when (settings.model.task) {
+                                ModelTask.VISION -> "Vision"
+                                ModelTask.IMAGE_TO_IMAGE -> "Image Edit"
+                                ModelTask.STT -> "Transcribe"
+                                else -> cap.label
+                            }
+                            Surface(
+                                onClick = onOpenModelPicker,
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                border = BorderStroke(1.dp, accent.copy(alpha = 0.4f)),
+                                modifier = Modifier
+                                    .height(36.dp)
+                                    .testTag("capability_mode_chip")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = when (cap) {
+                                            ModelCapability.CHAT -> Icons.Outlined.AutoAwesome
+                                            ModelCapability.IMAGE -> Icons.Outlined.Image
+                                            ModelCapability.VIDEO -> Icons.Outlined.Videocam
+                                            ModelCapability.AUDIO -> Icons.Outlined.GraphicEq
+                                        },
+                                        contentDescription = null,
+                                        tint = accent,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Text(
+                                        text = modeLabel,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onBackground,
+                                        maxLines = 1
+                                    )
+                                }
                             }
                         }
                     }
 
                     Spacer(modifier = Modifier.weight(1f))
+
+                    // Voice recording button for Speech-to-Text models
+                    if (settings.model.isStt && !isGenerating) {
+                        IconButton(
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onToggleVoiceRecord()
+                            },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("voice_record_button")
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (isRecordingVoice) {
+                                            MaterialTheme.colorScheme.error
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceContainerHigh
+                                        }
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = if (isRecordingVoice) Icons.Rounded.Stop else Icons.Outlined.Mic,
+                                    contentDescription = if (isRecordingVoice) {
+                                        stringResource(R.string.cd_stop_recording)
+                                    } else {
+                                        stringResource(R.string.cd_record_voice)
+                                    },
+                                    tint = if (isRecordingVoice) {
+                                        MaterialTheme.colorScheme.onError
+                                    } else {
+                                        MaterialTheme.colorScheme.onBackground
+                                    },
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        }
+                    }
 
                     if (isGenerating) {
                         IconButton(
@@ -409,7 +595,11 @@ private fun PendingAttachmentPill(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
-                    imageVector = Icons.Outlined.Description,
+                    imageVector = if (item.type == AttachmentType.AUDIO) {
+                        Icons.Outlined.GraphicEq
+                    } else {
+                        Icons.Outlined.Description
+                    },
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(15.dp)
@@ -421,7 +611,7 @@ private fun PendingAttachmentPill(
                     color = MaterialTheme.colorScheme.onBackground,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.widthIn(max = 120.dp)
+                    modifier = Modifier.widthIn(max = 130.dp)
                 )
                 IconButton(
                     onClick = onRemove,

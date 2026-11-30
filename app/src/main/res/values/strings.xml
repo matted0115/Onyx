@@ -18,5 +18,8 @@
     <string name="cd_remove_attachment">Remove attachment</string>
     <string name="cd_close_lightbox">Close preview</string>
     <string name="cd_onyx_emblem">Onyx emblem</string>
+    <string name="cd_record_voice">Record voice clip</string>
+    <string name="cd_stop_recording">Stop voice recording</string>
+    <string name="cd_jump_to_bottom">Scroll to latest message</string>
     <string name="composer_placeholder">Message Onyx…</string>
 </resources>

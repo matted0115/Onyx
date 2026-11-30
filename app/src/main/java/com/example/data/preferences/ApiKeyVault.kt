@@ -21,6 +21,8 @@ import javax.crypto.spec.GCMParameterSpec
 data class ApiKeysConfig(
     val sarvamApiKey: String = "",
     val geminiApiKey: String = "",
+    val cloudflareAccountId: String = "",
+    val cloudflareApiToken: String = "",
     val customApiKey: String = "",
     val customBaseUrl: String = DEFAULT_CUSTOM_BASE_URL,
     val customModelId: String = DEFAULT_CUSTOM_MODEL_ID,
@@ -29,20 +31,25 @@ data class ApiKeysConfig(
     fun isConfigured(provider: ModelProvider): Boolean = when (provider) {
         ModelProvider.SARVAM -> sarvamApiKey.isNotBlank()
         ModelProvider.GEMINI -> geminiApiKey.isNotBlank()
+        ModelProvider.CLOUDFLARE -> isValidCloudflareAccountId(cloudflareAccountId) &&
+            cloudflareApiToken.isNotBlank()
         ModelProvider.CUSTOM -> customApiKey.isNotBlank() &&
             isValidCustomBaseUrl(customBaseUrl) &&
             customModelId.isNotBlank()
     }
 
     fun anyConfigured(): Boolean =
-        isConfigured(ModelProvider.SARVAM) ||
-            isConfigured(ModelProvider.GEMINI) ||
-            isConfigured(ModelProvider.CUSTOM)
+        ModelProvider.entries.any { isConfigured(it) }
 
     companion object {
         const val DEFAULT_CUSTOM_BASE_URL = "https://api.openai.com/v1"
         const val DEFAULT_CUSTOM_MODEL_ID = "gpt-4o-mini"
         const val DEFAULT_CUSTOM_LABEL = "Custom API"
+
+        private val CLOUDFLARE_ACCOUNT_REGEX = Regex("^[a-zA-Z0-9_-]{8,64}$")
+
+        fun isValidCloudflareAccountId(raw: String): Boolean =
+            CLOUDFLARE_ACCOUNT_REGEX.matches(raw.trim())
 
         fun isValidCustomBaseUrl(raw: String): Boolean {
             val trimmed = raw.trim()
@@ -50,7 +57,6 @@ data class ApiKeysConfig(
             val parsed = trimmed.toHttpUrlOrNull() ?: return false
             val host = parsed.host.lowercase()
             if (host.isBlank()) return false
-            // Block loopback and link-local metadata endpoints
             if (host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "169.254.169.254") {
                 return false
             }
@@ -88,6 +94,13 @@ class ApiKeyVault private constructor(context: Context) {
         _config.value = readConfig()
     }
 
+    fun saveCloudflareConfig(accountId: String, apiToken: String) {
+        val cleanAccount = accountId.trim()
+        writeEncrypted(KEY_CLOUDFLARE_TOKEN, apiToken.trim())
+        prefs.edit().putString(KEY_CLOUDFLARE_ACCOUNT, cleanAccount).apply()
+        _config.value = readConfig()
+    }
+
     fun saveCustomConfig(
         label: String,
         baseUrl: String,
@@ -110,6 +123,10 @@ class ApiKeyVault private constructor(context: Context) {
         when (provider) {
             ModelProvider.SARVAM -> prefs.edit().remove(KEY_SARVAM).apply()
             ModelProvider.GEMINI -> prefs.edit().remove(KEY_GEMINI).apply()
+            ModelProvider.CLOUDFLARE -> prefs.edit()
+                .remove(KEY_CLOUDFLARE_TOKEN)
+                .remove(KEY_CLOUDFLARE_ACCOUNT)
+                .apply()
             ModelProvider.CUSTOM -> prefs.edit().remove(KEY_CUSTOM_KEY).apply()
         }
         _config.value = readConfig()
@@ -118,6 +135,8 @@ class ApiKeyVault private constructor(context: Context) {
     private fun readConfig(): ApiKeysConfig = ApiKeysConfig(
         sarvamApiKey = readEncrypted(KEY_SARVAM),
         geminiApiKey = readEncrypted(KEY_GEMINI),
+        cloudflareAccountId = prefs.getString(KEY_CLOUDFLARE_ACCOUNT, "").orEmpty().trim(),
+        cloudflareApiToken = readEncrypted(KEY_CLOUDFLARE_TOKEN),
         customApiKey = readEncrypted(KEY_CUSTOM_KEY),
         customBaseUrl = prefs.getString(KEY_CUSTOM_URL, ApiKeysConfig.DEFAULT_CUSTOM_BASE_URL)
             ?.takeIf { it.isNotBlank() } ?: ApiKeysConfig.DEFAULT_CUSTOM_BASE_URL,
@@ -150,7 +169,6 @@ class ApiKeyVault private constructor(context: Context) {
                 )
             }
         } else {
-            // Only reached in local JVM unit test environments without AndroidKeyStore
             PLAIN_FALLBACK_PREFIX + Base64.encodeToString(
                 plaintext.toByteArray(StandardCharsets.UTF_8),
                 Base64.NO_WRAP
@@ -218,6 +236,8 @@ class ApiKeyVault private constructor(context: Context) {
 
         private const val KEY_SARVAM = "sarvam_key"
         private const val KEY_GEMINI = "gemini_key"
+        private const val KEY_CLOUDFLARE_ACCOUNT = "cf_account_id"
+        private const val KEY_CLOUDFLARE_TOKEN = "cf_api_token"
         private const val KEY_CUSTOM_KEY = "custom_key"
         private const val KEY_CUSTOM_URL = "custom_url"
         private const val KEY_CUSTOM_MODEL = "custom_model"

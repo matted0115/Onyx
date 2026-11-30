@@ -22,6 +22,8 @@ data class OnyxExtendedColors(
     val sarvamContainer: Color = SarvamCoralBg,
     val geminiAccent: Color = GeminiBlue,
     val geminiContainer: Color = GeminiBlueBg,
+    val cloudflareAccent: Color = CloudflareOrange,
+    val cloudflareContainer: Color = CloudflareOrangeBg,
     val customAccent: Color = CustomTeal,
     val customContainer: Color = CustomTealBg,
     val thinkingAccent: Color = ThinkingAmber,
@@ -40,12 +42,14 @@ data class OnyxExtendedColors(
     fun providerAccent(provider: ModelProvider): Color = when (provider) {
         ModelProvider.SARVAM -> sarvamAccent
         ModelProvider.GEMINI -> geminiAccent
+        ModelProvider.CLOUDFLARE -> cloudflareAccent
         ModelProvider.CUSTOM -> customAccent
     }
 
     fun providerContainer(provider: ModelProvider): Color = when (provider) {
         ModelProvider.SARVAM -> sarvamContainer
         ModelProvider.GEMINI -> geminiContainer
+        ModelProvider.CLOUDFLARE -> cloudflareContainer
         ModelProvider.CUSTOM -> customContainer
     }
 }

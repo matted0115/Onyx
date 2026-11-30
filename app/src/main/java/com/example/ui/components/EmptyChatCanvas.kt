@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -22,7 +23,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.GraphicEq
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material.icons.rounded.KeyboardArrowRight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -32,8 +35,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
@@ -46,19 +47,49 @@ import com.example.R
 import com.example.data.model.AiModelOption
 import com.example.data.model.ChatSettings
 import com.example.data.model.ModelCapability
+import com.example.data.model.ModelTask
 import com.example.data.preferences.ApiKeysConfig
 import com.example.ui.theme.LocalOnyxColors
 
-private fun starterPromptsFor(capability: ModelCapability): List<String> = when (capability) {
-    ModelCapability.CHAT -> listOf(
-        "Write a clean Kotlin coroutine rate-limiter class",
-        "Explain how transformers work in simple, clear terms",
-        "Translate a warm message into Hindi, Tamil, and Bengali"
+private fun starterPromptsFor(task: ModelTask): List<String> = when (task) {
+    ModelTask.CHAT -> listOf(
+        "Write a thread-safe Kotlin coroutine rate limiter with tests",
+        "Compare SQLite WAL mode vs DELETE journal mode for Android apps",
+        "Summarize the key trade-offs between REST and gRPC"
     )
-    ModelCapability.AUDIO -> listOf(
+    ModelTask.VISION -> listOf(
+        "Describe everything visible in this image in clear detail",
+        "Extract all readable text and structure it as clean markdown",
+        "Identify the objects, lighting, and visual composition"
+    )
+    ModelTask.TRANSLATION -> listOf(
+        "to French: Good evening, let's review the architecture notes together.",
+        "to Hindi: Technology works best when it stays quiet and reliable.",
+        "to Japanese: Please send the updated draft before tomorrow morning."
+    )
+    ModelTask.TEXT_TO_IMAGE -> listOf(
+        "Minimalist basalt stone sculpture lit by warm sunset rim light, 85mm studio photography",
+        "Isometric architectural cutaway of a serene Japanese tea room in rain, crisp editorial illustration",
+        "Macro close-up of brushed anodized titanium watch gears with subtle sapphire reflections"
+    )
+    ModelTask.IMAGE_TO_IMAGE -> listOf(
+        "Replace the background with a calm twilight mountain lake while keeping natural lighting",
+        "Clean up distractions and restyle as a sharp monochrome architectural photograph",
+        "Warm golden-hour sunlight streaming across the subject with soft film grain"
+    )
+    ModelTask.TEXT_TO_VIDEO -> listOf(
+        "Slow cinematic dolly shot across misty alpine pine ridges at first light, smooth 24fps",
+        "Gentle raindrops rippling across a dark obsidian pond reflecting warm lantern light",
+        "Orbital close-up of translucent glass waves folding in slow motion against deep charcoal"
+    )
+    ModelTask.TTS -> listOf(
         "Welcome to Onyx. Everything is calm, clear, and ready to create.",
-        "Read a short motivational quote in a warm, natural studio voice.",
+        "Read a short studio narration introducing a minimalist design exhibition.",
         "Namaste! Aaj hum ek nayi kahani shuru karte hain."
+    )
+    ModelTask.STT -> listOf(
+        "Tap the microphone button below to record a voice note for transcription",
+        "Or tap + and choose Audio file to transcribe an existing recording"
     )
 }
 
@@ -86,31 +117,20 @@ fun EmptyChatCanvas(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .widthIn(max = 440.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+                .widthIn(max = 460.dp),
+            horizontalAlignment = Alignment.Start
         ) {
-            // Ambient OLED radial aura behind emblem
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .size(94.dp)
-                    .drawBehind {
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(
-                                    providerAccent.copy(alpha = 0.24f),
-                                    Color.Transparent
-                                )
-                            ),
-                            radius = size.minDimension * 0.68f
-                        )
-                    }
+            // Quiet editorial header — refined monogram + wordmark (zero generic glow)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.padding(bottom = 18.dp)
             ) {
                 Surface(
-                    shape = CircleShape,
+                    shape = RoundedCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.surfaceContainer,
-                    border = BorderStroke(1.dp, providerAccent.copy(alpha = 0.5f)),
-                    modifier = Modifier.size(64.dp)
+                    border = BorderStroke(1.dp, onyxColors.hairlineStrong),
+                    modifier = Modifier.size(44.dp)
                 ) {
                     Image(
                         painter = painterResource(id = R.drawable.img_onyx_emblem),
@@ -118,26 +138,106 @@ fun EmptyChatCanvas(
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
                             .fillMaxSize()
-                            .clip(CircleShape)
+                            .clip(RoundedCornerShape(14.dp))
+                    )
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Text(
+                        text = "Onyx",
+                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    Text(
+                        text = when (settings.model.task) {
+                            ModelTask.CHAT -> "Multi-turn reasoning & code workspace"
+                            ModelTask.VISION -> "Image understanding & visual Q&A"
+                            ModelTask.TRANSLATION -> "Direct multilingual translation"
+                            ModelTask.TEXT_TO_IMAGE -> "High-resolution image synthesis"
+                            ModelTask.IMAGE_TO_IMAGE -> "Guided photo editing & inpainting"
+                            ModelTask.TEXT_TO_VIDEO -> "Cinematic text-to-video generation"
+                            ModelTask.TTS -> "Natural studio text-to-speech"
+                            ModelTask.STT -> "High-accuracy speech recognition"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            // Unified 4-mode segmented rail (Chat · Image · Video · Voice)
+            Surface(
+                shape = RoundedCornerShape(15.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, onyxColors.hairlineSubtle),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    ModelCapability.entries.forEach { cap ->
+                        val selected = settings.model.capability == cap
+                        Surface(
+                            onClick = { onSelectCapability(cap) },
+                            shape = RoundedCornerShape(11.dp),
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.surfaceContainerHighest
+                            } else {
+                                Color.Transparent
+                            },
+                            border = if (selected) {
+                                BorderStroke(1.dp, onyxColors.hairlineStrong)
+                            } else {
+                                null
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(40.dp)
+                                .testTag("empty_mode_${cap.name.lowercase()}")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center,
+                                modifier = Modifier.padding(horizontal = 4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = when (cap) {
+                                        ModelCapability.CHAT -> Icons.Outlined.AutoAwesome
+                                        ModelCapability.IMAGE -> Icons.Outlined.Image
+                                        ModelCapability.VIDEO -> Icons.Outlined.Videocam
+                                        ModelCapability.AUDIO -> Icons.Outlined.GraphicEq
+                                    },
+                                    contentDescription = null,
+                                    tint = if (selected) providerAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    text = cap.label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.onBackground
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
 
-            Text(
-                text = "Onyx",
-                style = MaterialTheme.typography.headlineMedium,
-                color = MaterialTheme.colorScheme.onBackground
-            )
+            Spacer(modifier = Modifier.height(12.dp))
 
-            Spacer(modifier = Modifier.height(14.dp))
-
-            // Tappable Active Model Overview Card — shows what your current model does at a glance
+            // Tappable Active Model Ribbon
             Surface(
                 onClick = onOpenModelPicker,
                 shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                color = MaterialTheme.colorScheme.surfaceContainer,
                 border = BorderStroke(1.dp, onyxColors.hairlineSubtle),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -148,12 +248,13 @@ fun EmptyChatCanvas(
                         .fillMaxWidth()
                         .padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(11.dp)
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(9.dp)
-                            .clip(CircleShape)
+                            .width(3.dp)
+                            .height(34.dp)
+                            .clip(RoundedCornerShape(999.dp))
                             .background(providerAccent)
                     )
                     Column(
@@ -205,70 +306,14 @@ fun EmptyChatCanvas(
                 }
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
-
-            // 2-Mode Quick Switcher (Chat & Code · Voice & TTS)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                ModelCapability.entries.forEach { cap ->
-                    val selected = settings.model.capability == cap
-                    Surface(
-                        onClick = { onSelectCapability(cap) },
-                        shape = RoundedCornerShape(13.dp),
-                        color = if (selected) {
-                            MaterialTheme.colorScheme.surfaceContainerHighest
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainerLow
-                        },
-                        border = BorderStroke(
-                            1.dp,
-                            if (selected) providerAccent.copy(alpha = 0.6f) else onyxColors.hairlineSubtle
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(42.dp)
-                            .testTag("empty_mode_${cap.name.lowercase()}")
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center,
-                            modifier = Modifier.padding(horizontal = 8.dp)
-                        ) {
-                            Icon(
-                                imageVector = when (cap) {
-                                    ModelCapability.CHAT -> Icons.Outlined.AutoAwesome
-                                    ModelCapability.AUDIO -> Icons.Outlined.GraphicEq
-                                },
-                                contentDescription = null,
-                                tint = if (selected) providerAccent else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.size(6.dp))
-                            Text(
-                                text = cap.label,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = if (selected) {
-                                    MaterialTheme.colorScheme.onBackground
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                                maxLines = 1
-                            )
-                        }
-                    }
-                }
-            }
-
             Spacer(modifier = Modifier.height(16.dp))
 
             if (!isProviderConfigured) {
                 Surface(
                     onClick = onOpenApiKeys,
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.surfaceContainer,
-                    border = BorderStroke(1.dp, providerAccent.copy(alpha = 0.45f)),
+                    border = BorderStroke(1.dp, providerAccent.copy(alpha = 0.5f)),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("setup_api_key_card")
@@ -276,13 +321,13 @@ fun EmptyChatCanvas(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 16.dp),
+                            .padding(horizontal = 16.dp, vertical = 15.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(40.dp)
+                                .size(38.dp)
                                 .clip(CircleShape)
                                 .background(onyxColors.providerContainer(settings.model.provider)),
                             contentAlignment = Alignment.Center
@@ -291,7 +336,7 @@ fun EmptyChatCanvas(
                                 imageVector = Icons.Outlined.Key,
                                 contentDescription = null,
                                 tint = providerAccent,
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(19.dp)
                             )
                         }
                         Column(
@@ -299,12 +344,12 @@ fun EmptyChatCanvas(
                             verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             Text(
-                                text = "Add your ${settings.model.provider.label} API key",
+                                text = "Connect ${settings.model.provider.label}",
                                 style = MaterialTheme.typography.titleSmall,
                                 color = MaterialTheme.colorScheme.onBackground
                             )
                             Text(
-                                text = "Stored encrypted on your phone. Works with free-tier Gemini, Sarvam AI & custom keys.",
+                                text = "Encrypted on-device with Android Keystore. Add your key to start using ${settings.model.shortName}.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -318,15 +363,23 @@ fun EmptyChatCanvas(
                     }
                 }
             } else {
-                val prompts = starterPromptsFor(settings.model.capability)
+                val prompts = starterPromptsFor(settings.model.task)
+                val isSttGuide = settings.model.task == ModelTask.STT
+                Text(
+                    text = if (isSttGuide) "HOW TO TRANSCRIBE" else "TRY ASKING",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                    modifier = Modifier.padding(start = 2.dp, bottom = 8.dp)
+                )
                 Column(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(9.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     prompts.forEachIndexed { index, prompt ->
                         Surface(
-                            onClick = { onSelectPrompt(prompt) },
-                            shape = RoundedCornerShape(15.dp),
+                            onClick = { if (!isSttGuide) onSelectPrompt(prompt) },
+                            enabled = !isSttGuide,
+                            shape = RoundedCornerShape(14.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerLow,
                             border = BorderStroke(1.dp, onyxColors.hairlineSubtle),
                             modifier = Modifier
@@ -336,7 +389,7 @@ fun EmptyChatCanvas(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 15.dp, vertical = 13.dp),
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
@@ -346,14 +399,16 @@ fun EmptyChatCanvas(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier
                                         .weight(1f)
-                                        .padding(end = 8.dp)
+                                        .padding(end = 10.dp)
                                 )
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                                    modifier = Modifier.size(16.dp)
-                                )
+                                if (!isSttGuide) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
                             }
                         }
                     }
