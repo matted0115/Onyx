@@ -2,10 +2,11 @@ package com.example
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
-import com.google.firebase.FirebaseApp
-import com.google.firebase.FirebaseOptions
+import com.example.data.model.ModelProvider
+import com.example.data.preferences.ApiKeyVault
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -15,20 +16,35 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 class ExampleRobolectricTest {
 
-  @Test
-  fun `app name matches Onyx`() {
-    val context = ApplicationProvider.getApplicationContext<Context>()
-    val appName = context.getString(R.string.app_name)
-    assertEquals("Onyx", appName)
-  }
+    @Test
+    fun `app name matches Onyx`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        assertEquals("Onyx", context.getString(R.string.app_name))
+    }
 
-  @Test
-  fun `firebase options and app initialize from resources`() {
-    val context = ApplicationProvider.getApplicationContext<Context>()
-    val options = FirebaseOptions.fromResource(context)
-    assertNotNull("FirebaseOptions.fromResource(context) returned null — google_app_id missing!", options)
-    assertEquals("gen-lang-client-0372004931", options?.projectId)
-    configureAppCheck(context, null)
-    assertNotNull(FirebaseApp.getInstance())
-  }
+    @Test
+    fun `api key vault saves reads and clears provider keys`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val vault = ApiKeyVault.getInstance(context)
+
+        vault.saveSarvamKey("test_sarvam_token_1234")
+        vault.saveGeminiKey("test_gemini_token_5678")
+        vault.saveCustomConfig(
+            label = "OpenRouter",
+            baseUrl = "https://openrouter.ai/api/v1",
+            apiKey = "test_custom_token_9012",
+            modelId = "google/gemini-2.5-flash"
+        )
+
+        val saved = vault.config.value
+        assertTrue(saved.isConfigured(ModelProvider.SARVAM))
+        assertTrue(saved.isConfigured(ModelProvider.GEMINI))
+        assertTrue(saved.isConfigured(ModelProvider.CUSTOM))
+        assertEquals("test_sarvam_token_1234", saved.sarvamApiKey)
+        assertEquals("test_gemini_token_5678", saved.geminiApiKey)
+        assertEquals("OpenRouter", saved.customProviderLabel)
+
+        vault.clearProvider(ModelProvider.SARVAM)
+        assertFalse(vault.config.value.isConfigured(ModelProvider.SARVAM))
+    }
 }

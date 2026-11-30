@@ -3,7 +3,6 @@ package com.example.ui.components
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,17 +14,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
-import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.Code
-import androidx.compose.material.icons.outlined.GraphicEq
-import androidx.compose.material.icons.outlined.Psychology
-import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -37,81 +30,75 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.data.model.AiModelOption
 import com.example.data.model.ChatSettings
+import com.example.data.preferences.ApiKeysConfig
 import com.example.ui.theme.LocalOnyxColors
-import com.example.ui.theme.PlusJakartaSansFamily
-import com.example.ui.theme.SpaceGroteskFamily
+
+private val StarterPrompts = listOf(
+    "Explain a complex concept simply",
+    "Help me write or debug Kotlin code",
+    "Translate a message into Hindi or Tamil"
+)
 
 @Composable
 fun EmptyChatCanvas(
     settings: ChatSettings,
-    onStarterSelected: (String) -> Unit,
-    onOpenModelConfig: () -> Unit,
+    apiKeys: ApiKeysConfig,
+    onSelectPrompt: (String) -> Unit,
+    onOpenApiKeys: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val onyxColors = LocalOnyxColors.current
-    val haptics = LocalHapticFeedback.current
-    val activeAccent = modelFamilyAccent(settings.model.family, onyxColors)
+    val providerAccent = onyxColors.providerAccent(settings.model.provider)
+    val isProviderConfigured = apiKeys.isConfigured(settings.model.provider)
+    val activeModelLabel = if (settings.model == AiModelOption.CUSTOM_OPENAI) {
+        "${apiKeys.customProviderLabel} · ${apiKeys.customModelId}"
+    } else {
+        "${settings.model.displayName} · ${settings.thinkingLevel.displayName} thinking"
+    }
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 14.dp),
+            .padding(horizontal = 24.dp),
         contentAlignment = Alignment.Center
     ) {
         Column(
             modifier = Modifier
-                .widthIn(max = 520.dp)
-                .fillMaxWidth(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+                .fillMaxWidth()
+                .widthIn(max = 420.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Sculpted Onyx Emblem Medallion with static ambient aura & metallic specular rim
+            // Subtle OLED ambient radial aura behind emblem
             Box(
+                contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .size(118.dp)
+                    .size(104.dp)
                     .drawBehind {
                         drawCircle(
                             brush = Brush.radialGradient(
                                 colors = listOf(
-                                    activeAccent.copy(alpha = 0.22f),
-                                    activeAccent.copy(alpha = 0.06f),
+                                    providerAccent.copy(alpha = 0.22f),
                                     Color.Transparent
                                 )
                             ),
-                            radius = size.minDimension * 0.62f
+                            radius = size.minDimension * 0.65f
                         )
-                    },
-                contentAlignment = Alignment.Center
+                    }
             ) {
                 Surface(
-                    shape = RoundedCornerShape(24.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(
-                        1.dp,
-                        Brush.linearGradient(
-                            colors = listOf(
-                                onyxColors.hairlineSpecular,
-                                activeAccent.copy(alpha = 0.45f),
-                                onyxColors.hairlineSubtle
-                            )
-                        )
-                    ),
-                    modifier = Modifier.size(84.dp)
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(1.dp, providerAccent.copy(alpha = 0.45f)),
+                    modifier = Modifier.size(66.dp)
                 ) {
                     Image(
                         painter = painterResource(id = R.drawable.img_onyx_emblem),
@@ -119,246 +106,119 @@ fun EmptyChatCanvas(
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
                             .fillMaxSize()
-                            .clip(RoundedCornerShape(23.dp))
-                    )
-                }
-            }
-
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Text(
-                    text = "ONYX STUDIO",
-                    fontFamily = SpaceGroteskFamily,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 11.sp,
-                    letterSpacing = 2.4.sp,
-                    color = activeAccent.copy(alpha = 0.9f),
-                    textAlign = TextAlign.Center
-                )
-                Text(
-                    text = "What shall we build?",
-                    style = TextStyle(
-                        fontFamily = SpaceGroteskFamily,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 30.sp,
-                        lineHeight = 36.sp,
-                        letterSpacing = (-0.8).sp,
-                        brush = Brush.horizontalGradient(
-                            colors = listOf(
-                                MaterialTheme.colorScheme.onBackground,
-                                MaterialTheme.colorScheme.onBackground.copy(alpha = 0.78f)
-                            )
-                        )
-                    ),
-                    textAlign = TextAlign.Center
-                )
-                Text(
-                    text = settings.model.menuSubtitle,
-                    fontFamily = PlusJakartaSansFamily,
-                    fontWeight = FontWeight.Normal,
-                    fontSize = 13.5.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center
-                )
-            }
-
-            // Sleek interactive engine summary pill
-            Surface(
-                shape = RoundedCornerShape(999.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(
-                    1.dp,
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            onyxColors.hairlineStrong,
-                            onyxColors.hairlineSubtle
-                        )
-                    )
-                ),
-                modifier = Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .clickable {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onOpenModelConfig()
-                    }
-                    .testTag("empty_mode_selector_pill")
-            ) {
-                Row(
-                    modifier = Modifier.padding(start = 13.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(6.dp)
                             .clip(CircleShape)
-                            .background(activeAccent)
-                    )
-                    Text(
-                        text = "${settings.model.displayName}  ·  ${settings.thinkingLevel.displayName} thinking",
-                        fontFamily = PlusJakartaSansFamily,
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 12.5.sp,
-                        color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.9f)
-                    )
-                    Icon(
-                        imageVector = Icons.Rounded.Tune,
-                        contentDescription = "Change model or thinking level",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(14.dp)
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
-            // Sculpted 2x2 starter prompt deck
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    StarterCard(
-                        icon = Icons.Outlined.Code,
-                        accent = onyxColors.liteAccent,
-                        title = "Write code",
-                        subtitle = "Kotlin rate limiter + unit tests",
-                        prompt = "Write a clean Kotlin Coroutines rate limiter class with token bucket logic and unit tests.",
-                        onClick = {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onStarterSelected(it)
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
-                    StarterCard(
-                        icon = Icons.Outlined.Psychology,
-                        accent = onyxColors.argonAccent,
-                        title = "Architecture",
-                        subtitle = "Offline-first Android sync plan",
-                        prompt = "Design a fault-tolerant offline-first sync architecture for an Android app and explain the key trade-offs.",
-                        onClick = {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onStarterSelected(it)
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    StarterCard(
-                        icon = Icons.Outlined.AutoAwesome,
-                        accent = onyxColors.flashAccent,
-                        title = "Build UI",
-                        subtitle = "Downloadable web dashboard",
-                        prompt = "Generate a clean responsive HTML, CSS, and TypeScript metrics dashboard split into downloadable files.",
-                        onClick = {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onStarterSelected(it)
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
-                    StarterCard(
-                        icon = Icons.Outlined.GraphicEq,
-                        accent = onyxColors.thinkingAccent,
-                        title = "Draft RFC",
-                        subtitle = "Crisp specs & rollout checklist",
-                        prompt = "Explain how to structure a crisp technical RFC with problem statement, options matrix, and rollout checklist.",
-                        onClick = {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onStarterSelected(it)
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun StarterCard(
-    icon: ImageVector,
-    accent: Color,
-    title: String,
-    subtitle: String,
-    prompt: String,
-    onClick: (String) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val onyxColors = LocalOnyxColors.current
-    val surfaceTop = MaterialTheme.colorScheme.surfaceContainer
-    val surfaceBottom = MaterialTheme.colorScheme.surfaceContainerLow
-
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = Color.Transparent,
-        border = BorderStroke(
-            1.dp,
-            Brush.verticalGradient(
-                colors = listOf(
-                    onyxColors.hairlineStrong.copy(alpha = 0.85f),
-                    onyxColors.hairlineSubtle
-                )
+            Text(
+                text = "Onyx",
+                style = MaterialTheme.typography.headlineMedium,
+                color = MaterialTheme.colorScheme.onBackground
             )
-        ),
-        modifier = modifier
-            .clip(RoundedCornerShape(20.dp))
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(surfaceTop, surfaceBottom)
-                )
-            )
-            .clickable { onClick(prompt) }
-    ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
+
+            Spacer(modifier = Modifier.height(6.dp))
+
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp)
             ) {
                 Box(
                     modifier = Modifier
-                        .size(34.dp)
-                        .clip(RoundedCornerShape(11.dp))
-                        .background(accent.copy(alpha = 0.13f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = accent,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
-                    modifier = Modifier.size(15.dp)
-                )
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onBackground
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(providerAccent)
                 )
                 Text(
-                    text = subtitle,
+                    text = activeModelLabel,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2
+                    textAlign = TextAlign.Center
                 )
+            }
+
+            Spacer(modifier = Modifier.height(28.dp))
+
+            if (!isProviderConfigured) {
+                Surface(
+                    onClick = onOpenApiKeys,
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(1.dp, providerAccent.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("setup_api_key_card")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(onyxColors.providerContainer(settings.model.provider)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Key,
+                                contentDescription = null,
+                                tint = providerAccent,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "Add your ${settings.model.provider.label} API key",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                            Text(
+                                text = "Stored encrypted on your phone. Paste your own Sarvam, Gemini, or custom key.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                            contentDescription = null,
+                            tint = providerAccent,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            } else {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    StarterPrompts.forEachIndexed { index, prompt ->
+                        Surface(
+                            onClick = { onSelectPrompt(prompt) },
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, onyxColors.hairlineSubtle),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("starter_prompt_$index")
+                        ) {
+                            Text(
+                                text = prompt,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)
+                            )
+                        }
+                    }
+                }
             }
         }
     }

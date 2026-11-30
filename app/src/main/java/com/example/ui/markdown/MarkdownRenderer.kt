@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -19,8 +18,6 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ContentCopy
-import androidx.compose.material.icons.outlined.Download
-import androidx.compose.material.icons.outlined.DriveFileMove
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -55,12 +52,10 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
-import com.example.data.export.CodeFileExporter
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalOnyxColors
 import com.example.ui.theme.OnyxExtendedColors
@@ -78,7 +73,6 @@ sealed interface MarkdownBlock {
     data class CodeBlock(
         val language: String,
         val code: String,
-        val suggestedFileName: String,
         val isStreamingOpen: Boolean = false
     ) : MarkdownBlock
 
@@ -98,7 +92,6 @@ sealed interface MarkdownBlock {
     data object Divider : MarkdownBlock
 }
 
-// Precompiled top-level regexes — zero allocations during streaming or scrolling
 private val HEADING_REGEX = Regex("""^(#{1,4})\s+(.+)$""")
 private val BULLET_TRIMMED_REGEX = Regex("""^[-*+]\s+.+""")
 private val BULLET_RAW_REGEX = Regex("""^\s*[-*+]\s+.+""")
@@ -110,17 +103,12 @@ private val INLINE_TOKEN_REGEX = Regex(
     """(`[^`]+`|\*\*\*[^*]+\*\*\*|\*\*[^*]+\*\*|~~[^~]+~~|\*[^*]+\*|\[([^\]]+)\]\((https?://[^)]+)\))"""
 )
 
-fun extractCodeBlocks(markdown: String): List<MarkdownBlock.CodeBlock> {
-    return parseMarkdownBlocks(markdown).filterIsInstance<MarkdownBlock.CodeBlock>()
-}
-
 fun parseMarkdownBlocks(markdown: String): List<MarkdownBlock> {
     if (markdown.isBlank()) return emptyList()
     val normalized = if ('\r' in markdown) markdown.replace("\r\n", "\n") else markdown
     val lines = normalized.split("\n")
     val blocks = ArrayList<MarkdownBlock>(8)
     var i = 0
-    var codeIndex = 0
 
     while (i < lines.size) {
         val rawLine = lines[i]
@@ -131,7 +119,6 @@ fun parseMarkdownBlocks(markdown: String): List<MarkdownBlock> {
             continue
         }
 
-        // Fenced code block (supports streaming unclosed block)
         if (trimmed.startsWith("```")) {
             val lang = trimmed.removePrefix("```").trim().substringBefore(' ')
             val codeLines = ArrayList<String>()
@@ -146,33 +133,29 @@ fun parseMarkdownBlocks(markdown: String): List<MarkdownBlock> {
                 codeLines.add(lines[i])
                 i++
             }
-            val codeBody = codeLines.joinToString("\n")
             blocks.add(
                 MarkdownBlock.CodeBlock(
                     language = lang,
-                    code = codeBody,
-                    suggestedFileName = CodeFileExporter.suggestFileName(lang, codeBody, codeIndex++),
+                    code = codeLines.joinToString("\n"),
                     isStreamingOpen = !closed
                 )
             )
             continue
         }
 
-        // Horizontal divider
         if (trimmed == "---" || trimmed == "***" || trimmed == "___") {
             blocks.add(MarkdownBlock.Divider)
             i++
             continue
         }
 
-        // Headings (# .. ####)
         if (trimmed[0] == '#') {
-            val headingMatch = HEADING_REGEX.find(trimmed)
-            if (headingMatch != null) {
+            val match = HEADING_REGEX.find(trimmed)
+            if (match != null) {
                 blocks.add(
                     MarkdownBlock.Heading(
-                        level = headingMatch.groupValues[1].length,
-                        text = headingMatch.groupValues[2].trim()
+                        level = match.groupValues[1].length,
+                        text = match.groupValues[2].trim()
                     )
                 )
                 i++
@@ -180,7 +163,6 @@ fun parseMarkdownBlocks(markdown: String): List<MarkdownBlock> {
             }
         }
 
-        // Markdown Table
         if (trimmed[0] == '|' && i + 1 < lines.size && isTableSeparator(lines[i + 1].trim())) {
             val headers = parseTableRow(trimmed)
             i += 2
@@ -193,7 +175,6 @@ fun parseMarkdownBlocks(markdown: String): List<MarkdownBlock> {
             continue
         }
 
-        // Blockquote
         if (trimmed[0] == '>') {
             val quoteLines = ArrayList<String>()
             while (i < lines.size && lines[i].trim().startsWith(">")) {
@@ -204,7 +185,6 @@ fun parseMarkdownBlocks(markdown: String): List<MarkdownBlock> {
             continue
         }
 
-        // Bullet list
         if ((trimmed[0] == '-' || trimmed[0] == '*' || trimmed[0] == '+') &&
             BULLET_TRIMMED_REGEX.matches(trimmed)
         ) {
@@ -217,7 +197,6 @@ fun parseMarkdownBlocks(markdown: String): List<MarkdownBlock> {
             continue
         }
 
-        // Ordered list
         if (trimmed[0].isDigit() && ORDERED_TRIMMED_REGEX.matches(trimmed)) {
             val items = ArrayList<Pair<Int, String>>()
             while (i < lines.size && ORDERED_RAW_REGEX.matches(lines[i])) {
@@ -232,7 +211,6 @@ fun parseMarkdownBlocks(markdown: String): List<MarkdownBlock> {
             continue
         }
 
-        // Paragraph
         val paragraphLines = ArrayList<String>()
         while (i < lines.size) {
             val cur = lines[i].trim()
@@ -268,36 +246,20 @@ private fun isTableSeparator(line: String): Boolean {
     return true
 }
 
-private fun parseTableRow(line: String): List<String> {
-    return line.trim().removePrefix("|").removeSuffix("|").split("|").map { it.trim() }
-}
+private fun parseTableRow(line: String): List<String> =
+    line.trim().removePrefix("|").removeSuffix("|").split("|").map { it.trim() }
 
 @Composable
 fun OnyxMarkdownContent(
     blocks: List<MarkdownBlock>,
-    showLineNumbers: Boolean,
-    onDownloadCode: (MarkdownBlock.CodeBlock) -> Unit,
-    onSaveCodeAs: (MarkdownBlock.CodeBlock) -> Unit,
     isStreaming: Boolean = false,
     modifier: Modifier = Modifier
 ) {
-    val content: @Composable () -> Unit = {
-        MarkdownBlocksColumn(
-            blocks = blocks,
-            showLineNumbers = showLineNumbers,
-            isStreaming = isStreaming,
-            onDownloadCode = onDownloadCode,
-            onSaveCodeAs = onSaveCodeAs,
-            modifier = modifier
-        )
-    }
-
-    // Avoid SelectionContainer layout churn on actively streaming messages
     if (isStreaming) {
-        content()
+        MarkdownBlocksColumn(blocks = blocks, isStreaming = true, modifier = modifier)
     } else {
         SelectionContainer {
-            content()
+            MarkdownBlocksColumn(blocks = blocks, isStreaming = false, modifier = modifier)
         }
     }
 }
@@ -305,10 +267,7 @@ fun OnyxMarkdownContent(
 @Composable
 private fun MarkdownBlocksColumn(
     blocks: List<MarkdownBlock>,
-    showLineNumbers: Boolean,
     isStreaming: Boolean,
-    onDownloadCode: (MarkdownBlock.CodeBlock) -> Unit,
-    onSaveCodeAs: (MarkdownBlock.CodeBlock) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val onyxColors = LocalOnyxColors.current
@@ -356,9 +315,9 @@ private fun MarkdownBlocksColumn(
                 is MarkdownBlock.BulletList -> {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         block.items.forEachIndexed { itemIdx, item ->
-                            val itemSuffix = if (isLastBlock && itemIdx == block.items.lastIndex) cursorSuffix else ""
-                            val rendered = remember(item, itemSuffix, primaryColor, codeInlineBg) {
-                                parseInlineMarkdown(item + itemSuffix, primaryColor, codeInlineBg)
+                            val suffix = if (isLastBlock && itemIdx == block.items.lastIndex) cursorSuffix else ""
+                            val rendered = remember(item, suffix, primaryColor, codeInlineBg) {
+                                parseInlineMarkdown(item + suffix, primaryColor, codeInlineBg)
                             }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -384,9 +343,9 @@ private fun MarkdownBlocksColumn(
                 is MarkdownBlock.OrderedList -> {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         block.items.forEachIndexed { itemIdx, (num, item) ->
-                            val itemSuffix = if (isLastBlock && itemIdx == block.items.lastIndex) cursorSuffix else ""
-                            val rendered = remember(item, itemSuffix, primaryColor, codeInlineBg) {
-                                parseInlineMarkdown(item + itemSuffix, primaryColor, codeInlineBg)
+                            val suffix = if (isLastBlock && itemIdx == block.items.lastIndex) cursorSuffix else ""
+                            val rendered = remember(item, suffix, primaryColor, codeInlineBg) {
+                                parseInlineMarkdown(item + suffix, primaryColor, codeInlineBg)
                             }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -416,7 +375,6 @@ private fun MarkdownBlocksColumn(
                     val rendered = remember(block.text, cursorSuffix, primaryColor, codeInlineBg) {
                         parseInlineMarkdown(block.text + cursorSuffix, primaryColor, codeInlineBg)
                     }
-                    // Draw left accent rail via drawBehind — zero IntrinsicSize double-measure!
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -461,12 +419,9 @@ private fun MarkdownBlocksColumn(
                 }
 
                 is MarkdownBlock.CodeBlock -> {
-                    CodeArtifactCard(
+                    SimpleCodeCard(
                         block = block,
-                        showLineNumbers = showLineNumbers,
-                        isStreaming = isStreaming && block.isStreamingOpen,
-                        onDownload = { onDownloadCode(block) },
-                        onSaveAs = { onSaveCodeAs(block) }
+                        isStreaming = isStreaming && block.isStreamingOpen
                     )
                 }
             }
@@ -504,7 +459,7 @@ private fun OnyxMarkdownTable(
                         text = rendered,
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onBackground,
-                        modifier = Modifier.widthIn(min = 108.dp, max = 220.dp)
+                        modifier = Modifier.widthIn(min = 100.dp, max = 220.dp)
                     )
                 }
             }
@@ -523,7 +478,7 @@ private fun OnyxMarkdownTable(
                             text = rendered,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.widthIn(min = 108.dp, max = 220.dp)
+                            modifier = Modifier.widthIn(min = 100.dp, max = 220.dp)
                         )
                     }
                 }
@@ -533,12 +488,9 @@ private fun OnyxMarkdownTable(
 }
 
 @Composable
-fun CodeArtifactCard(
+private fun SimpleCodeCard(
     block: MarkdownBlock.CodeBlock,
-    showLineNumbers: Boolean,
-    isStreaming: Boolean,
-    onDownload: () -> Unit,
-    onSaveAs: () -> Unit
+    isStreaming: Boolean
 ) {
     val onyxColors = LocalOnyxColors.current
     val clipboard = LocalClipboardManager.current
@@ -547,16 +499,11 @@ fun CodeArtifactCard(
 
     LaunchedEffect(copied) {
         if (copied) {
-            delay(1800L)
+            delay(1600L)
             copied = false
         }
     }
 
-    val spec = remember(block.language) { CodeFileExporter.resolveSpec(block.language) }
-    val lineCount = remember(block.code) {
-        if (block.code.isEmpty()) 0 else block.code.count { it == '\n' } + 1
-    }
-    // Skip expensive full-buffer regex syntax highlighting while the code block is still streaming open
     val renderedCode = remember(block.code, isStreaming, onyxColors) {
         if (isStreaming) {
             AnnotatedString(block.code, spanStyle = SpanStyle(color = onyxColors.syntaxPlain))
@@ -566,52 +513,30 @@ fun CodeArtifactCard(
     }
 
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(14.dp),
         color = onyxColors.codeBackground,
         border = BorderStroke(1.dp, onyxColors.hairlineSubtle),
         modifier = Modifier
             .fillMaxWidth()
-            .testTag("code_artifact_card")
+            .testTag("code_card")
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(onyxColors.codeHeader)
-                    .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                    .padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer
-                ) {
-                    Text(
-                        text = spec.canonicalName.uppercase(),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
-                    )
-                }
-
-                Spacer(modifier = Modifier.width(8.dp))
-
                 Text(
-                    text = block.suggestedFileName,
+                    text = block.language.ifBlank { "code" }.lowercase(),
                     style = MaterialTheme.typography.labelMedium.copy(
                         fontFamily = JetBrainsMonoFamily
                     ),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
-                Text(
-                    text = if (block.isStreamingOpen) "…" else "${lineCount}L",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                    modifier = Modifier.padding(end = 2.dp)
-                )
+                Spacer(modifier = Modifier.weight(1f))
 
                 IconButton(
                     onClick = {
@@ -620,47 +545,13 @@ fun CodeArtifactCard(
                         copied = true
                     },
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(48.dp)
                         .testTag("copy_code_button")
                 ) {
                     Icon(
                         imageVector = if (copied) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
                         contentDescription = stringResource(R.string.cd_copy_code),
-                        tint = if (copied) onyxColors.flashAccent else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-
-                IconButton(
-                    onClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        onDownload()
-                    },
-                    modifier = Modifier
-                        .size(44.dp)
-                        .testTag("download_code_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Download,
-                        contentDescription = stringResource(R.string.cd_download_code),
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(19.dp)
-                    )
-                }
-
-                IconButton(
-                    onClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onSaveAs()
-                    },
-                    modifier = Modifier
-                        .size(44.dp)
-                        .testTag("save_as_code_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.DriveFileMove,
-                        contentDescription = stringResource(R.string.cd_save_as_code),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = if (copied) onyxColors.successAccent else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -668,29 +559,13 @@ fun CodeArtifactCard(
 
             HorizontalDivider(color = onyxColors.hairlineSubtle, thickness = 1.dp)
 
-            val horizontalScroll = rememberScrollState()
-            Row(
+            val hScroll = rememberScrollState()
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(horizontalScroll)
-                    .padding(horizontal = 12.dp, vertical = 12.dp)
+                    .horizontalScroll(hScroll)
+                    .padding(horizontal = 14.dp, vertical = 12.dp)
             ) {
-                if (showLineNumbers && lineCount > 0) {
-                    val gutterText = remember(lineCount) {
-                        (1..lineCount).joinToString("\n")
-                    }
-                    Text(
-                        text = gutterText,
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            fontFamily = JetBrainsMonoFamily,
-                            fontSize = 12.5.sp,
-                            lineHeight = 19.sp
-                        ),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f),
-                        modifier = Modifier.padding(end = 14.dp)
-                    )
-                }
-
                 Text(
                     text = renderedCode,
                     style = MaterialTheme.typography.bodySmall.copy(
@@ -709,7 +584,6 @@ private fun parseInlineMarkdown(
     accentColor: Color,
     codeBg: Color
 ): AnnotatedString {
-    // Fast path: plain text with no markdown delimiters avoids regex scanning completely
     if ('`' !in text && '*' !in text && '~' !in text && '[' !in text) {
         return AnnotatedString(text)
     }

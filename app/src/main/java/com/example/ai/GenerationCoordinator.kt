@@ -13,24 +13,15 @@ import com.example.data.model.AttachmentType
 import com.example.data.model.ChatSettings
 import com.example.data.model.LiveStreamState
 import com.example.data.model.MessageStatus
+import com.example.data.model.ModelProvider
 import com.example.data.model.ThinkingLevelOption
-import com.example.ensureFirebaseInitialized
-import com.example.service.GenerationForegroundService
-import com.google.firebase.Firebase
-import com.google.firebase.ai.GenerativeModel
-import com.google.firebase.ai.ai
-import com.google.firebase.ai.type.Content
-import com.google.firebase.ai.type.TextPart
-import com.google.firebase.ai.type.content
-import com.google.firebase.ai.type.generationConfig
-import com.google.firebase.ai.type.thinkingConfig
+import com.example.data.preferences.ApiKeyVault
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -42,44 +33,23 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
 private const val TAG = "GenerationCoordinator"
-private const val STANDARD_TIMEOUT_MS = 60_000L
-private const val DEEP_TIMEOUT_MS = 120_000L
-private const val UI_EMIT_INTERVAL_MS = 50L
+private const val TIMEOUT_STANDARD_MS = 60_000L
+private const val TIMEOUT_DEEP_MS = 120_000L
+private const val UI_EMIT_INTERVAL_MS = 45L
 private const val DB_FLUSH_INTERVAL_MS = 1_500L
-private const val FG_SERVICE_DELAY_MS = 4_000L
 
 private val PREVIEW_STRIP_REGEX = Regex("[#*`>\\n]+")
 private val WHITESPACE_REGEX = Regex("\\s+")
-
-private data class ModelCacheKey(
-    val modelId: String,
-    val thinkingLevel: ThinkingLevelOption,
-    val temperature: Float,
-    val maxOutputTokens: Int,
-    val systemInstruction: String
-)
 
 class GenerationCoordinator private constructor(private val appContext: Context) {
 
     private val database: ChatDatabase by lazy { ChatDatabase.getInstance(appContext) }
     val chatDao: ChatDao by lazy { database.chatDao() }
     val mediaProcessor: MediaProcessor by lazy { MediaProcessor(appContext) }
+    val apiKeyVault: ApiKeyVault by lazy { ApiKeyVault.getInstance(appContext) }
 
-    private val coordinatorScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val activeJobs = ConcurrentHashMap<String, Job>()
-    private val modelCache = ConcurrentHashMap<ModelCacheKey, GenerativeModel>()
-
-    @Volatile
-    var isAppInForeground: Boolean = true
-        set(value) {
-            field = value
-            if (!value && activeJobs.isNotEmpty()) {
-                syncForegroundService(
-                    latestTitle = "Onyx",
-                    latestStatus = "Continuing response in background…"
-                )
-            }
-        }
 
     private val _liveStreams = MutableStateFlow<Map<String, LiveStreamState>>(emptyMap())
     val liveStreams: StateFlow<Map<String, LiveStreamState>> = _liveStreams.asStateFlow()
@@ -88,7 +58,7 @@ class GenerationCoordinator private constructor(private val appContext: Context)
     val activeThreadIds: StateFlow<Set<String>> = _activeThreadIds.asStateFlow()
 
     init {
-        coordinatorScope.launch {
+        scope.launch {
             chatDao.clearStaleGeneratingFlags()
             chatDao.clearStaleGeneratingMessages()
         }
@@ -102,50 +72,41 @@ class GenerationCoordinator private constructor(private val appContext: Context)
     ) {
         activeJobs[threadId]?.cancel()
 
-        val job = coordinatorScope.launch {
+        val job = scope.launch {
             val now = System.currentTimeMillis()
-            val existingThread = chatDao.getThreadById(threadId)
-            val threadTitle = existingThread?.title?.takeIf { it.isNotBlank() && it != "New Chat" }
-                ?: deriveThreadTitle(promptText, attachments)
+            val existing = chatDao.getThreadById(threadId)
+            val title = existing?.title?.takeIf { it.isNotBlank() && it != "New Chat" }
+                ?: deriveTitle(promptText, attachments)
 
-            if (existingThread == null) {
-                chatDao.upsertThread(
-                    ChatThreadEntity(
-                        id = threadId,
-                        title = threadTitle,
-                        modelId = settings.model.modelId,
-                        lastPreview = promptText.ifBlank {
-                            attachments.firstOrNull()?.displayName ?: "Media prompt"
-                        },
-                        isGenerating = true,
-                        createdAt = now,
-                        updatedAt = now
-                    )
+            chatDao.upsertThread(
+                existing?.copy(
+                    title = title,
+                    modelId = settings.model.modelId,
+                    isGenerating = true,
+                    updatedAt = now
+                ) ?: ChatThreadEntity(
+                    id = threadId,
+                    title = title,
+                    modelId = settings.model.modelId,
+                    lastPreview = promptText.ifBlank { attachments.firstOrNull()?.displayName ?: "Attachment" },
+                    isGenerating = true,
+                    createdAt = now,
+                    updatedAt = now
                 )
-            } else {
-                chatDao.upsertThread(
-                    existingThread.copy(
-                        title = threadTitle,
-                        modelId = settings.model.modelId,
-                        isGenerating = true,
-                        updatedAt = now
-                    )
-                )
-            }
+            )
 
-            val userMessageId = UUID.randomUUID().toString()
-            val assistantMessageId = UUID.randomUUID().toString()
+            val userMsgId = UUID.randomUUID().toString()
+            val assistantMsgId = UUID.randomUUID().toString()
 
             chatDao.upsertMessage(
                 ChatMessageEntity(
-                    id = userMessageId,
+                    id = userMsgId,
                     threadId = threadId,
                     role = "user",
                     content = promptText.trim(),
                     attachmentsJson = AttachmentJsonCodec.encode(attachments),
                     modelId = settings.model.modelId,
                     thinkingLevel = settings.thinkingLevel.key,
-                    mediaResolution = settings.mediaResolution.key,
                     status = MessageStatus.SENT.name,
                     timestamp = now
                 )
@@ -153,45 +114,38 @@ class GenerationCoordinator private constructor(private val appContext: Context)
 
             chatDao.upsertMessage(
                 ChatMessageEntity(
-                    id = assistantMessageId,
+                    id = assistantMsgId,
                     threadId = threadId,
                     role = "model",
                     content = "",
                     thoughtProcess = "",
                     modelId = settings.model.modelId,
                     thinkingLevel = settings.thinkingLevel.key,
-                    mediaResolution = settings.mediaResolution.key,
                     status = MessageStatus.GENERATING.name,
                     timestamp = now + 1L
                 )
             )
 
-            executeGeneration(
-                threadId = threadId,
-                threadTitle = threadTitle,
-                assistantMessageId = assistantMessageId,
-                settings = settings
-            )
+            executeGeneration(threadId, assistantMsgId, settings)
         }
 
         registerJob(threadId, job)
     }
 
-    fun regenerateLastResponse(
+    fun regenerateMessage(
         threadId: String,
         targetAssistantMessageId: String,
         settings: ChatSettings
     ) {
         activeJobs[threadId]?.cancel()
 
-        val job = coordinatorScope.launch {
-            val thread = chatDao.getThreadById(threadId) ?: return@launch
+        val job = scope.launch {
             val now = System.currentTimeMillis()
             chatDao.updateMessageConfig(
                 messageId = targetAssistantMessageId,
                 modelId = settings.model.modelId,
                 thinkingLevel = settings.thinkingLevel.key,
-                mediaResolution = settings.mediaResolution.key
+                mediaResolution = ""
             )
             chatDao.updateMessageProgress(
                 messageId = targetAssistantMessageId,
@@ -201,19 +155,8 @@ class GenerationCoordinator private constructor(private val appContext: Context)
                 errorMessage = null,
                 durationMs = 0L
             )
-            chatDao.updateThreadGenerationState(
-                threadId = threadId,
-                isGenerating = true,
-                updatedAt = now,
-                preview = null
-            )
-
-            executeGeneration(
-                threadId = threadId,
-                threadTitle = thread.title,
-                assistantMessageId = targetAssistantMessageId,
-                settings = settings
-            )
+            chatDao.updateThreadGenerationState(threadId, true, now, null)
+            executeGeneration(threadId, targetAssistantMessageId, settings)
         }
 
         registerJob(threadId, job)
@@ -225,7 +168,7 @@ class GenerationCoordinator private constructor(private val appContext: Context)
         val stream = _liveStreams.value[threadId]
         _liveStreams.update { it - threadId }
 
-        coordinatorScope.launch {
+        scope.launch {
             if (stream != null) {
                 val elapsed = System.currentTimeMillis() - stream.startedAtMs
                 chatDao.updateMessageProgress(
@@ -233,7 +176,7 @@ class GenerationCoordinator private constructor(private val appContext: Context)
                     content = stream.answerText,
                     thoughtProcess = stream.thoughtText,
                     status = MessageStatus.CANCELLED.name,
-                    errorMessage = if (stream.answerText.isBlank()) "Generation stopped." else null,
+                    errorMessage = if (stream.answerText.isBlank()) "Stopped." else null,
                     durationMs = elapsed
                 )
             }
@@ -243,19 +186,14 @@ class GenerationCoordinator private constructor(private val appContext: Context)
                 updatedAt = System.currentTimeMillis(),
                 preview = stream?.answerText?.take(120)?.takeIf { it.isNotBlank() }
             )
-            if (activeJobs.isEmpty()) {
-                GenerationForegroundService.stop(appContext)
-            }
         }
     }
 
     suspend fun deleteThreadAndAttachments(threadId: String) {
         cancelGeneration(threadId)
-        val messages = chatDao.getMessagesOnce(threadId)
-        messages.forEach { msg ->
+        chatDao.getMessagesOnce(threadId).forEach { msg ->
             AttachmentJsonCodec.decode(msg.attachmentsJson).forEach { att ->
                 runCatching { File(att.localFilePath).delete() }
-                att.thumbnailPath?.let { thumb -> runCatching { File(thumb).delete() } }
             }
         }
         chatDao.deleteThread(threadId)
@@ -268,40 +206,18 @@ class GenerationCoordinator private constructor(private val appContext: Context)
             if (activeJobs.remove(threadId, job)) {
                 _activeThreadIds.update { it - threadId }
                 _liveStreams.update { it - threadId }
-                if (activeJobs.isEmpty()) {
-                    GenerationForegroundService.stop(appContext)
-                }
             }
         }
     }
 
     private suspend fun executeGeneration(
         threadId: String,
-        threadTitle: String,
         assistantMessageId: String,
         settings: ChatSettings
     ) {
         val startedAt = System.currentTimeMillis()
         _liveStreams.update {
-            it + (
-                threadId to LiveStreamState(
-                    messageId = assistantMessageId,
-                    threadId = threadId,
-                    startedAtMs = startedAt,
-                    isThinkingPhase = true
-                )
-            )
-        }
-
-        // Only promote a foreground service if the response runs longer than 4s or the user backgrounds the app.
-        val deferredServiceJob = coordinatorScope.launch {
-            delay(FG_SERVICE_DELAY_MS)
-            if (activeJobs.containsKey(threadId)) {
-                syncForegroundService(
-                    latestTitle = threadTitle,
-                    latestStatus = "Generating with ${settings.model.shortName}…"
-                )
-            }
+            it + (threadId to LiveStreamState(assistantMessageId, threadId, startedAtMs = startedAt))
         }
 
         val answerBuilder = StringBuilder()
@@ -309,89 +225,85 @@ class GenerationCoordinator private constructor(private val appContext: Context)
         var lastUiEmitAt = 0L
         var lastDbFlushAt = startedAt
 
+        val onDelta: (String, String) -> Unit = { thoughtChunk, answerChunk ->
+            if (thoughtChunk.isNotEmpty() || answerChunk.isNotEmpty()) {
+                if (thoughtChunk.isNotEmpty()) thoughtBuilder.append(thoughtChunk)
+                if (answerChunk.isNotEmpty()) answerBuilder.append(answerChunk)
+
+                val now = System.currentTimeMillis()
+                if (now - lastUiEmitAt >= UI_EMIT_INTERVAL_MS || answerBuilder.length <= 24) {
+                    lastUiEmitAt = now
+                    val tht = thoughtBuilder.toString()
+                    val ans = answerBuilder.toString()
+                    _liveStreams.update { map ->
+                        map + (threadId to LiveStreamState(assistantMessageId, threadId, tht, ans, startedAt))
+                    }
+                }
+                if (now - lastDbFlushAt >= DB_FLUSH_INTERVAL_MS) {
+                    lastDbFlushAt = now
+                    val ansSnapshot = answerBuilder.toString()
+                    val thtSnapshot = thoughtBuilder.toString()
+                    scope.launch {
+                        chatDao.updateMessageProgress(
+                            messageId = assistantMessageId,
+                            content = ansSnapshot,
+                            thoughtProcess = thtSnapshot,
+                            status = MessageStatus.GENERATING.name,
+                            errorMessage = null,
+                            durationMs = now - startedAt
+                        )
+                    }
+                }
+            }
+        }
+
         try {
             val allMessages = chatDao.getMessagesOnce(threadId)
             val targetIdx = allMessages.indexOfFirst { it.id == assistantMessageId }
-            val priorMessages = if (targetIdx >= 0) allMessages.take(targetIdx) else allMessages
+            val history = normalizeTurns(if (targetIdx >= 0) allMessages.take(targetIdx) else allMessages)
+            if (history.isEmpty()) throw IllegalStateException("No prompt found.")
 
-            val promptHistoryMessages = normalizeTurnHistory(priorMessages)
-            if (promptHistoryMessages.isEmpty()) {
-                throw IllegalStateException("No user prompt found to generate a response.")
-            }
-
-            val contents = buildRequestContents(promptHistoryMessages, settings)
-            val model = getOrCreateGenerativeModel(settings)
-
-            val hasHeavyInput = promptHistoryMessages.lastOrNull()?.let { last ->
-                AttachmentJsonCodec.decode(last.attachmentsJson).any {
-                    it.type == AttachmentType.VIDEO || it.type == AttachmentType.AUDIO
-                }
-            } == true
-
-            val timeoutMs = if (
-                settings.thinkingLevel == ThinkingLevelOption.HIGH || hasHeavyInput
-            ) {
-                DEEP_TIMEOUT_MS
+            val keys = apiKeyVault.config.value
+            val timeoutMs = if (settings.thinkingLevel == ThinkingLevelOption.HIGH) {
+                TIMEOUT_DEEP_MS
             } else {
-                STANDARD_TIMEOUT_MS
+                TIMEOUT_STANDARD_MS
             }
 
             withTimeout(timeoutMs) {
-                model.generateContentStream(contents).collect { chunk ->
-                    var updated = false
-                    val candidates = chunk.candidates
-                    if (candidates.isNotEmpty()) {
-                        val parts = candidates.first().content.parts
-                        for (part in parts) {
-                            if (part is TextPart) {
-                                if (part.isThought) {
-                                    thoughtBuilder.append(part.text)
-                                    updated = true
-                                } else {
-                                    answerBuilder.append(part.text)
-                                    updated = true
-                                }
-                            }
-                        }
-                    } else {
-                        val fallbackText = chunk.text
-                        if (!fallbackText.isNullOrEmpty()) {
-                            answerBuilder.append(fallbackText)
-                            updated = true
-                        }
+                when (settings.model.provider) {
+                    ModelProvider.SARVAM -> {
+                        val sarvamMessages = buildSarvamMessages(history)
+                        SarvamClient.streamChat(
+                            apiKey = keys.sarvamApiKey,
+                            modelId = settings.model.modelId,
+                            messages = sarvamMessages,
+                            thinkingLevel = settings.thinkingLevel,
+                            sessionAffinity = threadId,
+                            onDelta = onDelta
+                        )
                     }
 
-                    if (updated) {
-                        val now = System.currentTimeMillis()
-                        if (now - lastUiEmitAt >= UI_EMIT_INTERVAL_MS || answerBuilder.length <= 24) {
-                            lastUiEmitAt = now
-                            val currentAnswer = answerBuilder.toString()
-                            val currentThought = thoughtBuilder.toString()
-                            _liveStreams.update { map ->
-                                map + (
-                                    threadId to LiveStreamState(
-                                        messageId = assistantMessageId,
-                                        threadId = threadId,
-                                        thoughtText = currentThought,
-                                        answerText = currentAnswer,
-                                        startedAtMs = startedAt,
-                                        isThinkingPhase = currentAnswer.isEmpty() && currentThought.isNotEmpty()
-                                    )
-                                )
-                            }
-                        }
+                    ModelProvider.GEMINI -> {
+                        val geminiTurns = buildGeminiTurns(history)
+                        GeminiRestClient.streamChat(
+                            apiKey = keys.geminiApiKey,
+                            modelId = settings.model.modelId,
+                            turns = geminiTurns,
+                            thinkingLevel = settings.thinkingLevel,
+                            onDelta = onDelta
+                        )
+                    }
 
-                        if (now - lastDbFlushAt >= DB_FLUSH_INTERVAL_MS) {
-                            lastDbFlushAt = now
-                            chatDao.updateMessageProgress(
-                                messageId = assistantMessageId,
-                                content = answerBuilder.toString(),
-                                thoughtProcess = thoughtBuilder.toString(),
-                                status = MessageStatus.GENERATING.name,
-                                errorMessage = null,
-                                durationMs = now - startedAt
-                            )
-                        }
+                    ModelProvider.CUSTOM -> {
+                        val openAiMessages = buildOpenAiMessages(history)
+                        OpenAiCompatClient.streamChat(
+                            baseUrl = keys.customBaseUrl,
+                            apiKey = keys.customApiKey,
+                            modelId = keys.customModelId,
+                            messages = openAiMessages,
+                            onDelta = onDelta
+                        )
                     }
                 }
             }
@@ -402,7 +314,7 @@ class GenerationCoordinator private constructor(private val appContext: Context)
 
             if (finalAnswer.isNotBlank() || finalThought.isNotBlank()) {
                 val safeAnswer = finalAnswer.ifBlank { finalThought }
-                val cleanPreview = safeAnswer.replace(PREVIEW_STRIP_REGEX, " ").trim().take(120)
+                val preview = safeAnswer.replace(PREVIEW_STRIP_REGEX, " ").trim().take(120)
                 chatDao.updateMessageProgress(
                     messageId = assistantMessageId,
                     content = safeAnswer,
@@ -411,80 +323,160 @@ class GenerationCoordinator private constructor(private val appContext: Context)
                     errorMessage = null,
                     durationMs = elapsed
                 )
-                chatDao.updateThreadGenerationState(
-                    threadId = threadId,
-                    isGenerating = false,
-                    updatedAt = System.currentTimeMillis(),
-                    preview = cleanPreview
-                )
-                if (!isAppInForeground) {
-                    GenerationForegroundService.notifyCompleted(
-                        context = appContext,
-                        threadId = threadId,
-                        threadTitle = threadTitle,
-                        preview = cleanPreview
-                    )
-                }
+                chatDao.updateThreadGenerationState(threadId, false, System.currentTimeMillis(), preview)
             } else {
-                chatDao.updateMessageProgress(
-                    messageId = assistantMessageId,
-                    content = "",
-                    thoughtProcess = "",
-                    status = MessageStatus.ERROR.name,
-                    errorMessage = "Model returned an empty response. Try again or switch to Gemini 3.8 Flash.",
-                    durationMs = elapsed
-                )
-                chatDao.updateThreadGenerationState(
-                    threadId = threadId,
-                    isGenerating = false,
-                    updatedAt = System.currentTimeMillis(),
-                    preview = null
-                )
+                markError(threadId, assistantMessageId, "Model returned an empty response.", startedAt, answerBuilder, thoughtBuilder)
             }
         } catch (e: TimeoutCancellationException) {
-            Log.e(TAG, "Streaming timed out for thread=$threadId", e)
-            val elapsed = System.currentTimeMillis() - startedAt
-            chatDao.updateMessageProgress(
-                messageId = assistantMessageId,
-                content = answerBuilder.toString(),
-                thoughtProcess = thoughtBuilder.toString(),
-                status = MessageStatus.ERROR.name,
-                errorMessage = "Response timed out. Try Low thinking or Gemini 3.5 Flash-Lite for faster replies.",
-                durationMs = elapsed
-            )
-            chatDao.updateThreadGenerationState(
-                threadId = threadId,
-                isGenerating = false,
-                updatedAt = System.currentTimeMillis(),
-                preview = null
-            )
+            Log.e(TAG, "Generation timed out", e)
+            markError(threadId, assistantMessageId, "Request timed out. Try again or switch to Low thinking.", startedAt, answerBuilder, thoughtBuilder)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.e(TAG, "Firebase AI generation failed for thread=$threadId", e)
-            val elapsed = System.currentTimeMillis() - startedAt
-            val friendlyMessage = e.localizedMessage?.takeIf { it.isNotBlank() }
-                ?: "Generation failed due to a network or model error."
-            chatDao.updateMessageProgress(
-                messageId = assistantMessageId,
-                content = answerBuilder.toString(),
-                thoughtProcess = thoughtBuilder.toString(),
-                status = MessageStatus.ERROR.name,
-                errorMessage = friendlyMessage,
-                durationMs = elapsed
-            )
-            chatDao.updateThreadGenerationState(
-                threadId = threadId,
-                isGenerating = false,
-                updatedAt = System.currentTimeMillis(),
-                preview = null
-            )
-        } finally {
-            deferredServiceJob.cancel()
+            Log.e(TAG, "Generation failed (${settings.model.modelId})", e)
+            val msg = e.localizedMessage?.takeIf { it.isNotBlank() } ?: "Request failed. Check your connection and API key."
+            markError(threadId, assistantMessageId, msg, startedAt, answerBuilder, thoughtBuilder)
         }
     }
 
-    private fun normalizeTurnHistory(messages: List<ChatMessageEntity>): List<ChatMessageEntity> {
+    private suspend fun buildSarvamMessages(history: List<ChatMessageEntity>): List<SarvamChatMessage> {
+        val windowed = if (history.size > 16) history.takeLast(16) else history
+        val lastUserIdx = windowed.indexOfLast { it.role == "user" }
+        return windowed.mapIndexed { idx, msg ->
+            val role = if (msg.role == "user") "user" else "assistant"
+            val parts = mutableListOf<String>()
+            val attachments = AttachmentJsonCodec.decode(msg.attachmentsJson)
+            for (att in attachments) {
+                if (att.type == AttachmentType.CODE && idx == lastUserIdx && File(att.localFilePath).exists()) {
+                    val text = mediaProcessor.readTextPreview(att.localFilePath)
+                    val ext = att.displayName.substringAfterLast('.', "txt")
+                    parts += "File `${att.displayName}`:\n```$ext\n$text\n```"
+                } else {
+                    parts += "[Attached ${att.type.name.lowercase()}: ${att.displayName}]"
+                }
+            }
+            if (msg.content.isNotBlank()) parts += msg.content
+            SarvamChatMessage(role = role, content = parts.joinToString("\n\n").ifBlank { "Hello" })
+        }
+    }
+
+    private suspend fun buildGeminiTurns(history: List<ChatMessageEntity>): List<GeminiTurn> {
+        val windowed = if (history.size > 16) history.takeLast(16) else history
+        val lastUserIdx = windowed.indexOfLast { it.role == "user" }
+        return windowed.mapIndexed { idx, msg ->
+            val attachments = AttachmentJsonCodec.decode(msg.attachmentsJson)
+            val includeMedia = idx == lastUserIdx
+            val inlineMedia = mutableListOf<GeminiInlineMedia>()
+            val textParts = mutableListOf<String>()
+
+            for (att in attachments) {
+                when (att.type) {
+                    AttachmentType.IMAGE -> {
+                        if (includeMedia && File(att.localFilePath).exists()) {
+                            val (bytes, mime) = mediaProcessor.encodeImageForGemini(att.localFilePath)
+                            inlineMedia += GeminiInlineMedia(bytes, mime)
+                        } else {
+                            textParts += "[Attached image: ${att.displayName}]"
+                        }
+                    }
+                    AttachmentType.DOCUMENT -> {
+                        if (includeMedia && File(att.localFilePath).exists()) {
+                            val bytes = mediaProcessor.readBytes(att.localFilePath)
+                            inlineMedia += GeminiInlineMedia(bytes, att.mimeType)
+                        } else {
+                            textParts += "[Attached document: ${att.displayName}]"
+                        }
+                    }
+                    AttachmentType.CODE -> {
+                        if (includeMedia && File(att.localFilePath).exists()) {
+                            val text = mediaProcessor.readTextPreview(att.localFilePath)
+                            val ext = att.displayName.substringAfterLast('.', "txt")
+                            textParts += "File `${att.displayName}`:\n```$ext\n$text\n```"
+                        } else {
+                            textParts += "[Attached file: ${att.displayName}]"
+                        }
+                    }
+                }
+            }
+
+            if (msg.content.isNotBlank()) {
+                textParts += msg.content
+            } else if (attachments.isNotEmpty()) {
+                textParts += "Analyze the attached content."
+            }
+
+            GeminiTurn(
+                role = if (msg.role == "user") "user" else "model",
+                textParts = textParts,
+                inlineMedia = inlineMedia
+            )
+        }
+    }
+
+    private suspend fun buildOpenAiMessages(history: List<ChatMessageEntity>): List<OpenAiChatMessage> {
+        val windowed = if (history.size > 16) history.takeLast(16) else history
+        val lastUserIdx = windowed.indexOfLast { it.role == "user" }
+        return windowed.mapIndexed { idx, msg ->
+            val role = if (msg.role == "user") "user" else "assistant"
+            val includeMedia = idx == lastUserIdx
+            val images = mutableListOf<GeminiInlineMedia>()
+            val parts = mutableListOf<String>()
+            val attachments = AttachmentJsonCodec.decode(msg.attachmentsJson)
+
+            for (att in attachments) {
+                when (att.type) {
+                    AttachmentType.IMAGE -> {
+                        if (includeMedia && File(att.localFilePath).exists()) {
+                            val (bytes, mime) = mediaProcessor.encodeImageForGemini(att.localFilePath)
+                            images += GeminiInlineMedia(bytes, mime)
+                        } else {
+                            parts += "[Attached image: ${att.displayName}]"
+                        }
+                    }
+                    AttachmentType.CODE -> {
+                        if (includeMedia && File(att.localFilePath).exists()) {
+                            val text = mediaProcessor.readTextPreview(att.localFilePath)
+                            val ext = att.displayName.substringAfterLast('.', "txt")
+                            parts += "File `${att.displayName}`:\n```$ext\n$text\n```"
+                        } else {
+                            parts += "[Attached file: ${att.displayName}]"
+                        }
+                    }
+                    AttachmentType.DOCUMENT -> {
+                        parts += "[Attached document: ${att.displayName}]"
+                    }
+                }
+            }
+
+            if (msg.content.isNotBlank()) parts += msg.content
+            OpenAiChatMessage(
+                role = role,
+                text = parts.joinToString("\n\n").ifBlank { if (images.isNotEmpty()) "Analyze this image." else "Hello" },
+                images = images
+            )
+        }
+    }
+
+    private suspend fun markError(
+        threadId: String,
+        messageId: String,
+        error: String,
+        startedAt: Long,
+        answerBuilder: StringBuilder,
+        thoughtBuilder: StringBuilder
+    ) {
+        chatDao.updateMessageProgress(
+            messageId = messageId,
+            content = answerBuilder.toString(),
+            thoughtProcess = thoughtBuilder.toString(),
+            status = MessageStatus.ERROR.name,
+            errorMessage = error,
+            durationMs = System.currentTimeMillis() - startedAt
+        )
+        chatDao.updateThreadGenerationState(threadId, false, System.currentTimeMillis(), null)
+    }
+
+    private fun normalizeTurns(messages: List<ChatMessageEntity>): List<ChatMessageEntity> {
         val valid = messages.filter { msg ->
             if (msg.role == "user") {
                 msg.content.isNotBlank() || AttachmentJsonCodec.decode(msg.attachmentsJson).isNotEmpty()
@@ -492,20 +484,14 @@ class GenerationCoordinator private constructor(private val appContext: Context)
                 msg.role == "model" && msg.content.isNotBlank() && msg.status != MessageStatus.ERROR.name
             }
         }
-
         val normalized = mutableListOf<ChatMessageEntity>()
         for (msg in valid) {
             if (normalized.isEmpty()) {
-                if (msg.role == "user") {
-                    normalized.add(msg)
-                }
+                if (msg.role == "user") normalized.add(msg)
+            } else if (normalized.last().role == msg.role) {
+                normalized[normalized.lastIndex] = msg
             } else {
-                val prev = normalized.last()
-                if (prev.role == msg.role) {
-                    normalized[normalized.lastIndex] = msg
-                } else {
-                    normalized.add(msg)
-                }
+                normalized.add(msg)
             }
         }
         while (normalized.isNotEmpty() && normalized.last().role != "user") {
@@ -514,143 +500,12 @@ class GenerationCoordinator private constructor(private val appContext: Context)
         return normalized
     }
 
-    private fun getOrCreateGenerativeModel(settings: ChatSettings): GenerativeModel {
-        val instruction = settings.effectiveSystemInstruction
-        val cacheKey = ModelCacheKey(
-            modelId = settings.model.modelId,
-            thinkingLevel = settings.thinkingLevel,
-            temperature = settings.temperature,
-            maxOutputTokens = settings.maxOutputTokens,
-            systemInstruction = instruction
-        )
-        modelCache[cacheKey]?.let { return it }
-
-        val firebaseApp = ensureFirebaseInitialized(appContext)
-            ?: throw IllegalStateException(
-                "Firebase is not configured in this APK build. Rebuild with app/google-services.json included."
-            )
-
-        // Use native ThinkingLevel (LOW / MEDIUM / HIGH) required by Gemini 3.x and Gemini 4 models.
-        // Never set thinkingBudget=0 (which triggers INVALID_ARGUMENT on thinking models).
-        val config = generationConfig {
-            temperature = settings.temperature
-            maxOutputTokens = settings.maxOutputTokens
-            thinkingConfig = thinkingConfig {
-                thinkingLevel = settings.thinkingLevel.sdkLevel
-                includeThoughts = true
-            }
-        }
-
-        val created = Firebase.ai(app = firebaseApp).generativeModel(
-            modelName = settings.model.modelId,
-            generationConfig = config,
-            systemInstruction = if (instruction.isNotBlank()) {
-                content { text(instruction) }
-            } else {
-                null
-            }
-        )
-
-        if (modelCache.size >= 8) {
-            modelCache.clear()
-        }
-        modelCache[cacheKey] = created
-        return created
-    }
-
-    private suspend fun buildRequestContents(
-        messages: List<ChatMessageEntity>,
-        settings: ChatSettings
-    ): List<Content> {
-        val windowed = if (messages.size > 16) messages.takeLast(16) else messages
-        val lastUserIdx = windowed.indexOfLast { it.role == "user" }
-
-        return windowed.mapIndexed { index, msg ->
-            val attachments = AttachmentJsonCodec.decode(msg.attachmentsJson)
-            // Only send full binary media for the active user turn to keep follow-up latency fast
-            val includeBinaryMedia = index == lastUserIdx
-
-            val inlinePayloads = mutableListOf<Pair<ByteArray, String>>()
-            val textSnippets = mutableListOf<String>()
-
-            for (att in attachments) {
-                when (att.type) {
-                    AttachmentType.IMAGE -> {
-                        if (includeBinaryMedia && File(att.localFilePath).exists()) {
-                            inlinePayloads += mediaProcessor.encodeImageForGemini(
-                                att.localFilePath,
-                                settings.mediaResolution
-                            )
-                        } else {
-                            textSnippets += "[Attached image: ${att.displayName}]"
-                        }
-                    }
-                    AttachmentType.VIDEO,
-                    AttachmentType.AUDIO,
-                    AttachmentType.DOCUMENT -> {
-                        if (includeBinaryMedia && File(att.localFilePath).exists()) {
-                            val bytes = mediaProcessor.readInlineBytes(att.localFilePath)
-                            inlinePayloads += bytes to att.mimeType
-                        } else {
-                            textSnippets += "[Attached ${att.type.name.lowercase()}: ${att.displayName}]"
-                        }
-                    }
-                    AttachmentType.CODE -> {
-                        if (includeBinaryMedia && File(att.localFilePath).exists()) {
-                            val codeText = mediaProcessor.readCodeOrTextPreview(att.localFilePath)
-                            val ext = att.displayName.substringAfterLast('.', "txt")
-                            textSnippets += "Attached file `${att.displayName}`:\n```$ext\n$codeText\n```"
-                        } else {
-                            textSnippets += "[Attached code file: ${att.displayName}]"
-                        }
-                    }
-                }
-            }
-
-            content(role = msg.role) {
-                for ((bytes, mime) in inlinePayloads) {
-                    inlineData(bytes, mime)
-                }
-                for (snippet in textSnippets) {
-                    text(snippet)
-                }
-                if (msg.content.isNotBlank()) {
-                    text(msg.content)
-                } else if (attachments.isNotEmpty()) {
-                    text("Analyze the attached media and provide a helpful, thorough response.")
-                }
-            }
-        }
-    }
-
-    private fun syncForegroundService(latestTitle: String, latestStatus: String) {
-        val count = activeJobs.size
-        if (count > 0) {
-            GenerationForegroundService.startOrUpdate(
-                context = appContext,
-                activeCount = count,
-                threadTitle = latestTitle,
-                statusLabel = latestStatus.ifBlank { "Generating response…" }
-            )
-        } else {
-            GenerationForegroundService.stop(appContext)
-        }
-    }
-
-    private fun deriveThreadTitle(prompt: String, attachments: List<AttachmentItem>): String {
+    private fun deriveTitle(prompt: String, attachments: List<AttachmentItem>): String {
         val cleaned = prompt.replace(WHITESPACE_REGEX, " ").trim()
         if (cleaned.isNotBlank()) {
             return if (cleaned.length <= 42) cleaned else cleaned.take(39).trimEnd() + "…"
         }
-        val first = attachments.firstOrNull()
-        return when (first?.type) {
-            AttachmentType.IMAGE -> "Image: ${first.displayName.take(28)}"
-            AttachmentType.VIDEO -> "Video: ${first.displayName.take(28)}"
-            AttachmentType.AUDIO -> "Audio: ${first.displayName.take(28)}"
-            AttachmentType.CODE -> "Code: ${first.displayName.take(28)}"
-            AttachmentType.DOCUMENT -> "Doc: ${first.displayName.take(28)}"
-            null -> "New Chat"
-        }
+        return attachments.firstOrNull()?.displayName?.take(36) ?: "New Chat"
     }
 
     companion object {
@@ -659,9 +514,7 @@ class GenerationCoordinator private constructor(private val appContext: Context)
 
         fun getInstance(context: Context): GenerationCoordinator {
             return INSTANCE ?: synchronized(this) {
-                INSTANCE ?: GenerationCoordinator(context.applicationContext).also {
-                    INSTANCE = it
-                }
+                INSTANCE ?: GenerationCoordinator(context.applicationContext).also { INSTANCE = it }
             }
         }
     }

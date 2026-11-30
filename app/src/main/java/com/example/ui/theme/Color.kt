@@ -2,48 +2,46 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// True AMOLED Pitch Black core with sculpted smoked titanium-graphite tonal layers
+// Pure AMOLED pitch black with refined graphite surfaces
 val PitchBlack = Color(0xFF000000)
-val ObsidianLow = Color(0xFF08090D)
-val ObsidianSurface = Color(0xFF101319)
-val ObsidianElevated = Color(0xFF171B24)
-val ObsidianHighest = Color(0xFF212633)
+val SurfaceLow = Color(0xFF090B10)
+val SurfaceBase = Color(0xFF11141C)
+val SurfaceElevated = Color(0xFF191D28)
+val SurfaceHighest = Color(0xFF232938)
 
-// Sculpted user bubble & specular glass hairlines
-val UserBubbleTop = Color(0xFF1A202D)
-val UserBubbleBottom = Color(0xFF131722)
-val HairlineSubtle = Color(0xFF1D222E)
-val HairlineStrong = Color(0xFF2F3749)
-val HairlineSpecular = Color(0xFF3E485E)
+// Subtle hairlines & sculpted user bubble tones
+val HairlineSubtle = Color(0xFF1E2432)
+val HairlineStrong = Color(0xFF30384B)
+val UserBubbleTop = Color(0xFF1C2230)
+val UserBubbleBottom = Color(0xFF141924)
 
-// Primary & Model Semantic Accents (precision-tuned for #000000 OLED)
-val GlacialCyan = Color(0xFF60A5FA)
-val GlacialCyanBright = Color(0xFF93C5FD)
-val GlacialCyanContainer = Color(0xFF0F2036)
+// Distinct provider accents calibrated for #000000 OLED
+val SarvamCoral = Color(0xFFFF7A45)
+val SarvamCoralBg = Color(0xFF26120A)
+
+val GeminiBlue = Color(0xFF60A5FA)
+val GeminiBlueBright = Color(0xFF93C5FD)
+val GeminiBlueBg = Color(0xFF0F2036)
+
+val CustomTeal = Color(0xFF2DD4BF)
+val CustomTealBg = Color(0xFF072320)
 
 val ThinkingAmber = Color(0xFFF5A524)
 val ThinkingAmberBg = Color(0xFF1C1407)
 
-val FlashEmerald = Color(0xFF34D399)
-val FlashEmeraldBg = Color(0xFF072119)
-
-val LiteSky = Color(0xFF38BDF8)
-val LiteSkyBg = Color(0xFF071D2B)
-
-val ArgonGold = Color(0xFFFBBF24)
-val ArgonGoldBg = Color(0xFF231A07)
-
+val SuccessMint = Color(0xFF34D399)
+val SuccessMintBg = Color(0xFF08221A)
 val CrimsonError = Color(0xFFF43F5E)
-val CrimsonErrorBg = Color(0xFF250B13)
+val CrimsonErrorBg = Color(0xFF240B13)
 
 // Crisp Editorial OLED Typography Contrast
 val TextPrimary = Color(0xFFF8FAFC)
 val TextSecondary = Color(0xFF94A3B8)
 val TextTertiary = Color(0xFF64748B)
 
-// Syntax Highlighting Palette tuned for #000000 OLED
-val CodeCardBg = Color(0xFF080A0E)
-val CodeHeaderBg = Color(0xFF10131B)
+// Code Card & Syntax Highlighting
+val CodeCardBg = Color(0xFF080A0F)
+val CodeHeaderBg = Color(0xFF11141C)
 val SyntaxKeyword = Color(0xFF7DD3FC)
 val SyntaxString = Color(0xFF6EE7B7)
 val SyntaxComment = Color(0xFF64748B)

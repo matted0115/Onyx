@@ -10,22 +10,24 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import com.example.data.model.ModelProvider
 
 @Immutable
 data class OnyxExtendedColors(
     val hairlineSubtle: Color = HairlineSubtle,
     val hairlineStrong: Color = HairlineStrong,
-    val hairlineSpecular: Color = HairlineSpecular,
     val userBubbleTop: Color = UserBubbleTop,
     val userBubbleBottom: Color = UserBubbleBottom,
+    val sarvamAccent: Color = SarvamCoral,
+    val sarvamContainer: Color = SarvamCoralBg,
+    val geminiAccent: Color = GeminiBlue,
+    val geminiContainer: Color = GeminiBlueBg,
+    val customAccent: Color = CustomTeal,
+    val customContainer: Color = CustomTealBg,
     val thinkingAccent: Color = ThinkingAmber,
     val thinkingContainer: Color = ThinkingAmberBg,
-    val flashAccent: Color = FlashEmerald,
-    val flashContainer: Color = FlashEmeraldBg,
-    val liteAccent: Color = LiteSky,
-    val liteContainer: Color = LiteSkyBg,
-    val argonAccent: Color = ArgonGold,
-    val argonContainer: Color = ArgonGoldBg,
+    val successAccent: Color = SuccessMint,
+    val successContainer: Color = SuccessMintBg,
     val codeBackground: Color = CodeCardBg,
     val codeHeader: Color = CodeHeaderBg,
     val syntaxKeyword: Color = SyntaxKeyword,
@@ -34,19 +36,31 @@ data class OnyxExtendedColors(
     val syntaxNumber: Color = SyntaxNumber,
     val syntaxType: Color = SyntaxType,
     val syntaxPlain: Color = SyntaxPlain
-)
+) {
+    fun providerAccent(provider: ModelProvider): Color = when (provider) {
+        ModelProvider.SARVAM -> sarvamAccent
+        ModelProvider.GEMINI -> geminiAccent
+        ModelProvider.CUSTOM -> customAccent
+    }
+
+    fun providerContainer(provider: ModelProvider): Color = when (provider) {
+        ModelProvider.SARVAM -> sarvamContainer
+        ModelProvider.GEMINI -> geminiContainer
+        ModelProvider.CUSTOM -> customContainer
+    }
+}
 
 private val DefaultOnyxExtendedColors = OnyxExtendedColors()
 val LocalOnyxColors = staticCompositionLocalOf { DefaultOnyxExtendedColors }
 
 private val OnyxAmoledColorScheme = darkColorScheme(
-    primary = GlacialCyan,
+    primary = GeminiBlue,
     onPrimary = PitchBlack,
-    primaryContainer = GlacialCyanContainer,
-    onPrimaryContainer = GlacialCyanBright,
+    primaryContainer = GeminiBlueBg,
+    onPrimaryContainer = GeminiBlueBright,
     secondary = TextSecondary,
     onSecondary = PitchBlack,
-    secondaryContainer = ObsidianElevated,
+    secondaryContainer = SurfaceElevated,
     onSecondaryContainer = TextPrimary,
     tertiary = ThinkingAmber,
     onTertiary = PitchBlack,
@@ -56,13 +70,13 @@ private val OnyxAmoledColorScheme = darkColorScheme(
     onBackground = TextPrimary,
     surface = PitchBlack,
     onSurface = TextPrimary,
-    surfaceVariant = ObsidianSurface,
+    surfaceVariant = SurfaceBase,
     onSurfaceVariant = TextSecondary,
     surfaceContainerLowest = PitchBlack,
-    surfaceContainerLow = ObsidianLow,
-    surfaceContainer = ObsidianSurface,
-    surfaceContainerHigh = ObsidianElevated,
-    surfaceContainerHighest = ObsidianHighest,
+    surfaceContainerLow = SurfaceLow,
+    surfaceContainer = SurfaceBase,
+    surfaceContainerHigh = SurfaceElevated,
+    surfaceContainerHighest = SurfaceHighest,
     outline = HairlineStrong,
     outlineVariant = HairlineSubtle,
     error = CrimsonError,

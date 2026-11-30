@@ -1,25 +1,15 @@
 <resources>
     <string name="app_name">Onyx</string>
     <string name="cd_open_drawer">Open conversations</string>
-    <string name="cd_new_chat">Start new conversation</string>
-    <string name="cd_model_settings">Configure model and parameters</string>
-    <string name="cd_attach_media">Attach media or files</string>
-    <string name="cd_record_audio">Record voice message</string>
-    <string name="cd_stop_recording">Stop recording</string>
-    <string name="cd_cancel_recording">Cancel recording</string>
+    <string name="cd_new_chat">New chat</string>
+    <string name="cd_api_keys">Manage API keys</string>
+    <string name="cd_model_settings">Choose model and thinking level</string>
+    <string name="cd_attach_media">Attach image or file</string>
     <string name="cd_send_message">Send message</string>
-    <string name="cd_stop_generation">Stop response generation</string>
+    <string name="cd_stop_generation">Stop response</string>
     <string name="cd_copy_code">Copy code</string>
-    <string name="cd_download_code">Download code file</string>
-    <string name="cd_save_as_code">Save code file as</string>
     <string name="cd_remove_attachment">Remove attachment</string>
-    <string name="cd_play_audio">Play audio</string>
-    <string name="cd_pause_audio">Pause audio</string>
     <string name="cd_close_lightbox">Close image preview</string>
-    <string name="cd_onyx_emblem">Onyx obsidian crystal emblem</string>
-    <string name="composer_placeholder">Ask Onyx anything…</string>
-    <string name="notif_channel_generation_name">Background AI Generation</string>
-    <string name="notif_channel_generation_desc">Keeps long Gemini responses running reliably in the background</string>
-    <string name="notif_channel_complete_name">Completed Responses</string>
-    <string name="notif_channel_complete_desc">Alerts when a background Gemini response finishes</string>
+    <string name="cd_onyx_emblem">Onyx emblem</string>
+    <string name="composer_placeholder">Message Onyx…</string>
 </resources>

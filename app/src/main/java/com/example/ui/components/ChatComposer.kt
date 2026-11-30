@@ -1,54 +1,42 @@
 package com.example.ui.components
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.AudioFile
-import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Image
-import androidx.compose.material.icons.outlined.Mic
-import androidx.compose.material.icons.outlined.Psychology
-import androidx.compose.material.icons.outlined.Videocam
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowUpward
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -57,837 +45,351 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.R
-import com.example.data.media.AudioPlaybackUiState
-import com.example.data.media.formatDuration
-import com.example.data.media.formatFileSize
 import com.example.data.model.AttachmentItem
 import com.example.data.model.AttachmentType
 import com.example.data.model.ChatSettings
-import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalOnyxColors
-import com.example.ui.theme.PlusJakartaSansFamily
 import java.io.File
 
 @Composable
 fun ChatComposer(
-    text: String,
-    attachments: List<AttachmentItem>,
+    draft: String,
+    onDraftChange: (String) -> Unit,
     settings: ChatSettings,
+    pendingAttachments: List<AttachmentItem>,
     isGenerating: Boolean,
-    isImportingMedia: Boolean,
-    isRecording: Boolean,
-    recordingElapsedMs: Long,
-    recordingAmplitudes: List<Float>,
-    audioPlaybackState: AudioPlaybackUiState,
-    onTextChange: (String) -> Unit,
-    onOpenAttachSheet: () -> Unit,
-    onStartRecording: () -> Unit,
-    onStopRecording: () -> Unit,
-    onCancelRecording: () -> Unit,
-    onRemoveAttachment: (String) -> Unit,
-    onToggleAudioPlayback: (AttachmentItem) -> Unit,
-    onCycleThinking: () -> Unit,
-    onCycleMediaResolution: () -> Unit,
     onSend: () -> Unit,
-    onStopGeneration: () -> Unit,
+    onStop: () -> Unit,
+    onPickPhotos: () -> Unit,
+    onPickFiles: () -> Unit,
+    onRemoveAttachment: (String) -> Unit,
+    onCycleThinkingLevel: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val onyxColors = LocalOnyxColors.current
     val haptics = LocalHapticFeedback.current
-    val activeAccent = modelFamilyAccent(settings.model.family, onyxColors)
-    val canSend = text.isNotBlank() || attachments.isNotEmpty()
-    val hasImageAttachment = remember(attachments) {
-        attachments.any { it.type == AttachmentType.IMAGE }
-    }
-    var isFocused by remember { mutableStateOf(false) }
+    var showAttachMenu by remember { mutableStateOf(false) }
 
-    val capsuleBorderColor by animateColorAsState(
-        targetValue = when {
-            isRecording -> MaterialTheme.colorScheme.error
-            isFocused -> activeAccent.copy(alpha = 0.52f)
-            canSend -> onyxColors.hairlineSpecular
-            else -> onyxColors.hairlineStrong.copy(alpha = 0.72f)
-        },
-        label = "composer_border_glow"
-    )
+    val canSend = draft.isNotBlank() || pendingAttachments.isNotEmpty()
 
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        Color.Transparent,
-                        MaterialTheme.colorScheme.background.copy(alpha = 0.92f),
-                        MaterialTheme.colorScheme.background
-                    )
-                )
-            )
+            .background(MaterialTheme.colorScheme.background)
             .navigationBarsPadding()
             .imePadding()
             .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Pending Attachments Preview Strip
-        AnimatedVisibility(visible = attachments.isNotEmpty() || isImportingMedia) {
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                items(attachments, key = { it.id }) { item ->
-                    PendingAttachmentChip(
-                        item = item,
-                        isPlaying = audioPlaybackState.activeId == item.id && audioPlaybackState.isPlaying,
-                        onToggleAudio = { onToggleAudioPlayback(item) },
-                        onRemove = { onRemoveAttachment(item.id) }
-                    )
-                }
-                if (hasImageAttachment) {
-                    item(key = "image_res_chip") {
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainer,
-                            border = BorderStroke(1.dp, onyxColors.hairlineSubtle),
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(14.dp))
-                                .clickable {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onCycleMediaResolution()
-                                }
-                                .testTag("quick_cycle_media_chip")
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Text(
-                                    text = "UPLOAD",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
-                                )
-                                Text(
-                                    text = settings.mediaResolution.shortLabel,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onBackground
-                                )
-                            }
-                        }
-                    }
-                }
-                if (isImportingMedia) {
-                    item(key = "importing_indicator") {
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainer,
-                            border = BorderStroke(1.dp, onyxColors.hairlineSubtle)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    strokeWidth = 2.dp,
-                                    color = MaterialTheme.colorScheme.onBackground
-                                )
-                                Text(
-                                    text = "Processing…",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Main Floating Minimalist Obsidian Capsule
         Surface(
             shape = RoundedCornerShape(26.dp),
             color = MaterialTheme.colorScheme.surfaceContainer,
-            border = BorderStroke(1.dp, capsuleBorderColor),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            AnimatedContent(
-                targetState = isRecording,
-                label = "composer_recording_swap"
-            ) { recording ->
-                if (recording) {
-                    VoiceRecordingBar(
-                        elapsedMs = recordingElapsedMs,
-                        amplitudes = recordingAmplitudes,
-                        onCancel = onCancelRecording,
-                        onConfirm = onStopRecording
-                    )
-                } else {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 14.dp, end = 8.dp, top = 12.dp, bottom = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        BasicTextField(
-                            value = text,
-                            onValueChange = onTextChange,
-                            textStyle = MaterialTheme.typography.bodyLarge.copy(
-                                color = MaterialTheme.colorScheme.onBackground
-                            ),
-                            cursorBrush = SolidColor(MaterialTheme.colorScheme.onBackground),
-                            keyboardOptions = KeyboardOptions(
-                                capitalization = KeyboardCapitalization.Sentences
-                            ),
-                            maxLines = 6,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 4.dp)
-                                .onFocusChanged { isFocused = it.isFocused }
-                                .testTag("chat_composer_input"),
-                            decorationBox = { innerTextField ->
-                                Box(modifier = Modifier.fillMaxWidth()) {
-                                    if (text.isEmpty()) {
-                                        Text(
-                                            text = "Ask Onyx",
-                                            style = MaterialTheme.typography.bodyLarge,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
-                                        )
-                                    }
-                                    innerTextField()
-                                }
-                            }
-                        )
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                modifier = Modifier.weight(1f, fill = false)
-                            ) {
-                                IconButton(
-                                    onClick = {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onOpenAttachSheet()
-                                    },
-                                    modifier = Modifier
-                                        .size(44.dp)
-                                        .testTag("attach_media_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Add,
-                                        contentDescription = stringResource(R.string.cd_attach_media),
-                                        tint = MaterialTheme.colorScheme.onBackground,
-                                        modifier = Modifier.size(22.dp)
-                                    )
-                                }
-
-                                IconButton(
-                                    onClick = {
-                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        onStartRecording()
-                                    },
-                                    modifier = Modifier
-                                        .size(44.dp)
-                                        .testTag("record_audio_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Mic,
-                                        contentDescription = stringResource(R.string.cd_record_audio),
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-
-                                // One-tap Thinking Level quick-cycle pill with visual depth dots (Low -> Medium -> High)
-                                val depthDots = settings.thinkingLevel.ordinal + 1
-                                Surface(
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = onyxColors.thinkingContainer,
-                                    border = BorderStroke(
-                                        1.dp,
-                                        onyxColors.thinkingAccent.copy(alpha = 0.38f)
-                                    ),
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(999.dp))
-                                        .clickable {
-                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            onCycleThinking()
-                                        }
-                                        .testTag("quick_cycle_thinking_chip")
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Psychology,
-                                            contentDescription = "Cycle thinking level",
-                                            tint = onyxColors.thinkingAccent,
-                                            modifier = Modifier.size(15.dp)
-                                        )
-                                        Text(
-                                            text = settings.thinkingLevel.displayName,
-                                            fontFamily = PlusJakartaSansFamily,
-                                            fontWeight = FontWeight.SemiBold,
-                                            fontSize = 12.5.sp,
-                                            color = onyxColors.thinkingAccent,
-                                            maxLines = 1
-                                        )
-                                        Row(
-                                            horizontalArrangement = Arrangement.spacedBy(2.5.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            repeat(3) { idx ->
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(4.dp)
-                                                        .clip(CircleShape)
-                                                        .background(
-                                                            if (idx < depthDots) {
-                                                                onyxColors.thinkingAccent
-                                                            } else {
-                                                                onyxColors.thinkingAccent.copy(alpha = 0.22f)
-                                                            }
-                                                        )
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            // Primary Send / Stop Orb
-                            if (isGenerating && !canSend) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.errorContainer,
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error),
-                                    modifier = Modifier
-                                        .size(42.dp)
-                                        .clip(CircleShape)
-                                        .clickable {
-                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            onStopGeneration()
-                                        }
-                                        .testTag("stop_generation_button")
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Stop,
-                                            contentDescription = stringResource(R.string.cd_stop_generation),
-                                            tint = MaterialTheme.colorScheme.error,
-                                            modifier = Modifier.size(19.dp)
-                                        )
-                                    }
-                                }
-                            } else {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = if (canSend) {
-                                        MaterialTheme.colorScheme.onBackground
-                                    } else {
-                                        MaterialTheme.colorScheme.surfaceContainerHigh
-                                    },
-                                    border = if (!canSend) {
-                                        BorderStroke(1.dp, onyxColors.hairlineSubtle)
-                                    } else {
-                                        null
-                                    },
-                                    modifier = Modifier
-                                        .size(42.dp)
-                                        .clip(CircleShape)
-                                        .clickable(enabled = canSend) {
-                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            onSend()
-                                        }
-                                        .testTag("send_message_button")
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.ArrowUpward,
-                                            contentDescription = stringResource(R.string.cd_send_message),
-                                            tint = if (canSend) {
-                                                MaterialTheme.colorScheme.background
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.42f)
-                                            },
-                                            modifier = Modifier.size(21.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun VoiceRecordingBar(
-    elapsedMs: Long,
-    amplitudes: List<Float>,
-    onCancel: () -> Unit,
-    onConfirm: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        IconButton(
-            onClick = onCancel,
+            border = BorderStroke(1.dp, onyxColors.hairlineSubtle),
             modifier = Modifier
-                .size(44.dp)
-                .testTag("cancel_recording_button")
+                .fillMaxWidth()
+                .widthIn(max = 760.dp)
         ) {
-            Icon(
-                imageVector = Icons.Filled.Close,
-                contentDescription = stringResource(R.string.cd_cancel_recording),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-
-        Box(
-            modifier = Modifier
-                .size(9.dp)
-                .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.error)
-        )
-
-        Text(
-            text = formatDuration(elapsedMs),
-            style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMonoFamily),
-            color = MaterialTheme.colorScheme.onBackground
-        )
-
-        Row(
-            modifier = Modifier
-                .weight(1f)
-                .height(30.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(2.5.dp, Alignment.End)
-        ) {
-            val bars = if (amplitudes.isEmpty()) List(20) { 0.15f } else amplitudes.takeLast(28)
-            bars.forEach { level ->
-                Box(
-                    modifier = Modifier
-                        .width(3.dp)
-                        .height((6f + level * 22f).dp)
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(MaterialTheme.colorScheme.onBackground)
-                )
-            }
-        }
-
-        Surface(
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.onBackground,
-            modifier = Modifier
-                .size(44.dp)
-                .clip(CircleShape)
-                .clickable(onClick = onConfirm)
-                .testTag("stop_recording_button")
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = Icons.Filled.Stop,
-                    contentDescription = stringResource(R.string.cd_stop_recording),
-                    tint = MaterialTheme.colorScheme.background,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun PendingAttachmentChip(
-    item: AttachmentItem,
-    isPlaying: Boolean,
-    onToggleAudio: () -> Unit,
-    onRemove: () -> Unit
-) {
-    val onyxColors = LocalOnyxColors.current
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, onyxColors.hairlineSubtle)
-    ) {
-        Box(modifier = Modifier.padding(6.dp)) {
-            when (item.type) {
-                AttachmentType.IMAGE -> {
-                    AsyncImage(
-                        model = File(item.localFilePath),
-                        contentDescription = item.displayName,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(64.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                    )
-                }
-
-                AttachmentType.VIDEO -> {
-                    Box(
-                        modifier = Modifier
-                            .size(width = 88.dp, height = 64.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (item.thumbnailPath != null) {
-                            AsyncImage(
-                                model = File(item.thumbnailPath),
-                                contentDescription = item.displayName,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.matchParentSize()
-                            )
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = MaterialTheme.colorScheme.background.copy(alpha = 0.78f)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(3.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Videocam,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onBackground,
-                                    modifier = Modifier.size(13.dp)
-                                )
-                                Text(
-                                    text = formatDuration(item.durationMs),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onBackground
-                                )
-                            }
-                        }
-                    }
-                }
-
-                AttachmentType.AUDIO -> {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                if (pendingAttachments.isNotEmpty()) {
                     Row(
                         modifier = Modifier
-                            .clickable(onClick = onToggleAudio)
-                            .padding(start = 6.dp, end = 26.dp, top = 8.dp, bottom = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            modifier = Modifier.size(32.dp)
+                        pendingAttachments.forEach { item ->
+                            PendingAttachmentPill(
+                                item = item,
+                                onRemove = { onRemoveAttachment(item.id) }
+                            )
+                        }
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 6.dp)
+                ) {
+                    if (draft.isEmpty()) {
+                        Text(
+                            text = stringResource(R.string.composer_placeholder),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+                        )
+                    }
+                    BasicTextField(
+                        value = draft,
+                        onValueChange = onDraftChange,
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(
+                            color = MaterialTheme.colorScheme.onBackground
+                        ),
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.onBackground),
+                        keyboardOptions = KeyboardOptions(
+                            capitalization = KeyboardCapitalization.Sentences
+                        ),
+                        maxLines = 5,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 24.dp)
+                            .testTag("chat_input_field")
+                    )
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 6.dp, end = 8.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box {
+                        IconButton(
+                            onClick = { showAttachMenu = true },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("attach_media_button")
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = stringResource(R.string.cd_attach_media),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+
+                        DropdownMenu(
+                            expanded = showAttachMenu,
+                            onDismissRequest = { showAttachMenu = false },
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                        ) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = if (settings.model.supportsImages) "Photos" else "Photos (Gemini only)",
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Image,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                },
+                                onClick = {
+                                    showAttachMenu = false
+                                    onPickPhotos()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = "Files & Code",
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Description,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                },
+                                onClick = {
+                                    showAttachMenu = false
+                                    onPickFiles()
+                                }
+                            )
+                        }
+                    }
+
+                    Surface(
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onCycleThinkingLevel()
+                        },
+                        shape = RoundedCornerShape(999.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = BorderStroke(1.dp, onyxColors.hairlineSubtle),
+                        modifier = Modifier
+                            .height(34.dp)
+                            .testTag("thinking_cycle_chip")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(onyxColors.thinkingAccent)
+                            )
+                            Text(
+                                text = settings.thinkingLevel.displayName,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.weight(1f))
+
+                    if (isGenerating) {
+                        IconButton(
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onStop()
+                            },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("stop_generation_button")
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.error),
+                                contentAlignment = Alignment.Center
+                            ) {
                                 Icon(
-                                    imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                                    contentDescription = if (isPlaying) {
-                                        stringResource(R.string.cd_pause_audio)
-                                    } else {
-                                        stringResource(R.string.cd_play_audio)
-                                    },
-                                    tint = MaterialTheme.colorScheme.onBackground,
+                                    imageVector = Icons.Rounded.Stop,
+                                    contentDescription = stringResource(R.string.cd_stop_generation),
+                                    tint = MaterialTheme.colorScheme.onError,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
                         }
-                        Column {
-                            Text(
-                                text = item.displayName,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onBackground,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.width(96.dp)
-                            )
-                            Text(
-                                text = "${formatDuration(item.durationMs)} • ${formatFileSize(item.sizeBytes)}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-
-                AttachmentType.CODE, AttachmentType.DOCUMENT -> {
-                    Row(
-                        modifier = Modifier.padding(start = 8.dp, end = 28.dp, top = 8.dp, bottom = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (item.type == AttachmentType.CODE) {
-                                Icons.Outlined.Code
-                            } else {
-                                Icons.Outlined.Description
+                    } else {
+                        IconButton(
+                            onClick = {
+                                if (canSend) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onSend()
+                                }
                             },
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onBackground,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Column {
-                            Text(
-                                text = item.displayName,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onBackground,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.width(108.dp)
-                            )
-                            Text(
-                                text = formatFileSize(item.sizeBytes),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            enabled = canSend,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("send_message_button")
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (canSend) {
+                                            MaterialTheme.colorScheme.onBackground
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceContainerHigh
+                                        }
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ArrowUpward,
+                                    contentDescription = stringResource(R.string.cd_send_message),
+                                    tint = if (canSend) {
+                                        MaterialTheme.colorScheme.background
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                                    },
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
                         }
                     }
                 }
             }
+        }
+    }
+}
 
+@Composable
+private fun PendingAttachmentPill(
+    item: AttachmentItem,
+    onRemove: () -> Unit
+) {
+    val onyxColors = LocalOnyxColors.current
+
+    if (item.type == AttachmentType.IMAGE) {
+        Box(modifier = Modifier.size(58.dp)) {
+            AsyncImage(
+                model = File(item.localFilePath),
+                contentDescription = item.displayName,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(RoundedCornerShape(12.dp))
+            )
             Surface(
+                onClick = onRemove,
                 shape = CircleShape,
-                color = MaterialTheme.colorScheme.background.copy(alpha = 0.88f),
-                border = BorderStroke(1.dp, onyxColors.hairlineStrong),
+                color = MaterialTheme.colorScheme.background.copy(alpha = 0.85f),
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .size(26.dp)
-                    .clip(CircleShape)
-                    .clickable(onClick = onRemove)
+                    .padding(3.dp)
+                    .size(22.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
-                        imageVector = Icons.Filled.Close,
+                        imageVector = Icons.Outlined.Close,
                         contentDescription = stringResource(R.string.cd_remove_attachment),
                         tint = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.size(13.dp)
+                    )
+                }
+            }
+        }
+    } else {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            border = BorderStroke(1.dp, onyxColors.hairlineSubtle)
+        ) {
+            Row(
+                modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Description,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(15.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = item.displayName,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 120.dp)
+                )
+                IconButton(
+                    onClick = onRemove,
+                    modifier = Modifier.size(28.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Close,
+                        contentDescription = stringResource(R.string.cd_remove_attachment),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(14.dp)
                     )
                 }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun AttachmentPickerSheet(
-    onDismiss: () -> Unit,
-    onPickImages: () -> Unit,
-    onPickVideo: () -> Unit,
-    onPickAudioFile: () -> Unit,
-    onRecordAudio: () -> Unit,
-    onPickCodeOrPdf: () -> Unit
-) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val onyxColors = LocalOnyxColors.current
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        contentColor = MaterialTheme.colorScheme.onBackground,
-        scrimColor = MaterialTheme.colorScheme.background.copy(alpha = 0.72f),
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Text(
-                text = "Add to chat",
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onBackground,
-                modifier = Modifier.padding(horizontal = 4.dp)
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                AttachTile(
-                    icon = Icons.Outlined.Image,
-                    title = "Photos",
-                    subtitle = "Vision & OCR",
-                    onClick = {
-                        onDismiss()
-                        onPickImages()
-                    },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("attach_photos_tile")
-                )
-                AttachTile(
-                    icon = Icons.Outlined.Videocam,
-                    title = "Video",
-                    subtitle = "Up to 19 MB",
-                    onClick = {
-                        onDismiss()
-                        onPickVideo()
-                    },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("attach_video_tile")
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                AttachTile(
-                    icon = Icons.Filled.Mic,
-                    title = "Record voice",
-                    subtitle = "Live AAC clip",
-                    onClick = {
-                        onDismiss()
-                        onRecordAudio()
-                    },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("attach_voice_tile")
-                )
-                AttachTile(
-                    icon = Icons.Outlined.AudioFile,
-                    title = "Audio file",
-                    subtitle = "MP3, WAV, M4A",
-                    onClick = {
-                        onDismiss()
-                        onPickAudioFile()
-                    },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("attach_audio_file_tile")
-                )
-            }
-
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                border = BorderStroke(1.dp, onyxColors.hairlineSubtle),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .clickable {
-                        onDismiss()
-                        onPickCodeOrPdf()
-                    }
-                    .testTag("attach_code_pdf_tile")
-            ) {
-                Row(
-                    modifier = Modifier.padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        modifier = Modifier.size(42.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Outlined.Code,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onBackground
-                            )
-                        }
-                    }
-                    Column {
-                        Text(
-                            text = "Code, text & PDF documents",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onBackground
-                        )
-                        Text(
-                            text = "Source files (.kt, .py, .ts, .json, .html…) or PDFs",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-        }
-    }
-}
-
-@Composable
-private fun AttachTile(
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val onyxColors = LocalOnyxColors.current
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, onyxColors.hairlineSubtle),
-        modifier = modifier
-            .clip(RoundedCornerShape(18.dp))
-            .clickable(onClick = onClick)
-    ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                modifier = Modifier.size(38.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onBackground,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            }
-            Column {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
             }
         }
     }
