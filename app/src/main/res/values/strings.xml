@@ -8,8 +8,15 @@
     <string name="cd_send_message">Send message</string>
     <string name="cd_stop_generation">Stop response</string>
     <string name="cd_copy_code">Copy code</string>
+    <string name="cd_view_code">View full code</string>
+    <string name="cd_download_code">Download code file</string>
+    <string name="cd_save_as_code">Save code file as</string>
+    <string name="cd_save_media">Save to device</string>
+    <string name="cd_play_audio">Play audio</string>
+    <string name="cd_pause_audio">Pause audio</string>
+    <string name="cd_play_video">Play video</string>
     <string name="cd_remove_attachment">Remove attachment</string>
-    <string name="cd_close_lightbox">Close image preview</string>
+    <string name="cd_close_lightbox">Close preview</string>
     <string name="cd_onyx_emblem">Onyx emblem</string>
     <string name="composer_placeholder">Message Onyx…</string>
 </resources>

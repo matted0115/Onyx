@@ -12,6 +12,8 @@ import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.Locale
 import java.util.UUID
 
@@ -54,6 +56,27 @@ class MediaProcessor(private val context: Context) {
                 )
             }
         }
+
+    suspend fun saveGeneratedMedia(
+        bytes: ByteArray,
+        type: AttachmentType,
+        extension: String,
+        displayName: String,
+        mimeType: String
+    ): AttachmentItem = withContext(Dispatchers.IO) {
+        val id = UUID.randomUUID().toString()
+        val safeExt = extension.lowercase(Locale.US).filter { it.isLetterOrDigit() }.ifBlank { defaultExt(type) }
+        val dest = File(attachmentsDir, "$id.$safeExt")
+        FileOutputStream(dest).use { it.write(bytes) }
+        AttachmentItem(
+            id = id,
+            type = type,
+            displayName = displayName,
+            mimeType = mimeType,
+            localFilePath = dest.absolutePath,
+            sizeBytes = dest.length()
+        )
+    }
 
     suspend fun encodeImageForGemini(filePath: String, maxDimension: Int = 1024): Pair<ByteArray, String> =
         withContext(Dispatchers.IO) {
@@ -112,13 +135,17 @@ class MediaProcessor(private val context: Context) {
         val ext = name.substringAfterLast('.', "").lowercase(Locale.US)
         return when {
             m.startsWith("image/") -> AttachmentType.IMAGE
+            m.startsWith("audio/") -> AttachmentType.AUDIO
+            m.startsWith("video/") -> AttachmentType.VIDEO
             ext in CODE_EXTS || m.startsWith("text/") || m.contains("json") -> AttachmentType.CODE
             else -> AttachmentType.DOCUMENT
         }
     }
 
     private fun defaultExt(type: AttachmentType): String = when (type) {
-        AttachmentType.IMAGE -> "jpg"
+        AttachmentType.IMAGE -> "png"
+        AttachmentType.AUDIO -> "wav"
+        AttachmentType.VIDEO -> "mp4"
         AttachmentType.CODE -> "txt"
         AttachmentType.DOCUMENT -> "pdf"
     }
@@ -126,8 +153,41 @@ class MediaProcessor(private val context: Context) {
     companion object {
         private const val MAX_BYTES = 12L * 1024L * 1024L
         private val CODE_EXTS = setOf(
-            "kt", "kts", "java", "py", "js", "ts", "tsx", "jsx", "html", "css",
-            "json", "xml", "yaml", "yml", "md", "txt", "sql", "sh", "c", "cpp", "go", "rs"
+            "kt", "kts", "java", "py", "js", "ts", "tsx", "jsx", "html", "css", "scss",
+            "json", "xml", "yaml", "yml", "toml", "md", "txt", "sql", "sh", "c", "cpp", "h", "cs", "go", "rs", "swift", "dart"
         )
+
+        /**
+         * Wraps raw little-endian 16-bit mono PCM audio (such as Gemini TTS 24kHz PCM output)
+         * in a standard RIFF/WAV container so Android MediaPlayer plays it natively.
+         */
+        fun wrapPcmToWav(
+            pcmBytes: ByteArray,
+            sampleRate: Int = 24_000,
+            channels: Int = 1,
+            bitsPerSample: Int = 16
+        ): ByteArray {
+            val byteRate = sampleRate * channels * (bitsPerSample / 8)
+            val blockAlign = channels * (bitsPerSample / 8)
+            val dataSize = pcmBytes.size
+            val chunkSize = 36 + dataSize
+
+            val buffer = ByteBuffer.allocate(44 + dataSize).order(ByteOrder.LITTLE_ENDIAN)
+            buffer.put("RIFF".toByteArray(Charsets.US_ASCII))
+            buffer.putInt(chunkSize)
+            buffer.put("WAVE".toByteArray(Charsets.US_ASCII))
+            buffer.put("fmt ".toByteArray(Charsets.US_ASCII))
+            buffer.putInt(16) // PCM subchunk size
+            buffer.putShort(1.toShort()) // AudioFormat = 1 (PCM)
+            buffer.putShort(channels.toShort())
+            buffer.putInt(sampleRate)
+            buffer.putInt(byteRate)
+            buffer.putShort(blockAlign.toShort())
+            buffer.putShort(bitsPerSample.toShort())
+            buffer.put("data".toByteArray(Charsets.US_ASCII))
+            buffer.putInt(dataSize)
+            buffer.put(pcmBytes)
+            return buffer.array()
+        }
     }
 }

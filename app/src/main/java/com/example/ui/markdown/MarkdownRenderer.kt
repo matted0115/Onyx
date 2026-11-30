@@ -2,6 +2,7 @@ package com.example.ui.markdown
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,13 +12,17 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.OpenInFull
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -52,14 +57,19 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.data.export.CodeFileExporter
+import com.example.data.export.CodeLanguageSpec
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalOnyxColors
 import com.example.ui.theme.OnyxExtendedColors
 import kotlinx.coroutines.delay
+
+private const val MAX_INLINE_CODE_PREVIEW_LINES = 16
 
 @Immutable
 sealed interface MarkdownBlock {
@@ -73,6 +83,9 @@ sealed interface MarkdownBlock {
     data class CodeBlock(
         val language: String,
         val code: String,
+        val suggestedFileName: String,
+        val spec: CodeLanguageSpec,
+        val lineCount: Int,
         val isStreamingOpen: Boolean = false
     ) : MarkdownBlock
 
@@ -108,6 +121,7 @@ fun parseMarkdownBlocks(markdown: String): List<MarkdownBlock> {
     val normalized = if ('\r' in markdown) markdown.replace("\r\n", "\n") else markdown
     val lines = normalized.split("\n")
     val blocks = ArrayList<MarkdownBlock>(8)
+    var codeBlockIndex = 0
     var i = 0
 
     while (i < lines.size) {
@@ -133,10 +147,16 @@ fun parseMarkdownBlocks(markdown: String): List<MarkdownBlock> {
                 codeLines.add(lines[i])
                 i++
             }
+            val codeText = codeLines.joinToString("\n")
+            val spec = CodeFileExporter.resolveSpec(lang)
+            val suggestedName = CodeFileExporter.suggestFileName(lang, codeText, codeBlockIndex++)
             blocks.add(
                 MarkdownBlock.CodeBlock(
                     language = lang,
-                    code = codeLines.joinToString("\n"),
+                    code = codeText,
+                    suggestedFileName = suggestedName,
+                    spec = spec,
+                    lineCount = codeLines.size.coerceAtLeast(1),
                     isStreamingOpen = !closed
                 )
             )
@@ -253,13 +273,27 @@ private fun parseTableRow(line: String): List<String> =
 fun OnyxMarkdownContent(
     blocks: List<MarkdownBlock>,
     isStreaming: Boolean = false,
+    onViewCode: (MarkdownBlock.CodeBlock) -> Unit,
+    onDownloadCode: (MarkdownBlock.CodeBlock) -> Unit,
     modifier: Modifier = Modifier
 ) {
     if (isStreaming) {
-        MarkdownBlocksColumn(blocks = blocks, isStreaming = true, modifier = modifier)
+        MarkdownBlocksColumn(
+            blocks = blocks,
+            isStreaming = true,
+            onViewCode = onViewCode,
+            onDownloadCode = onDownloadCode,
+            modifier = modifier
+        )
     } else {
         SelectionContainer {
-            MarkdownBlocksColumn(blocks = blocks, isStreaming = false, modifier = modifier)
+            MarkdownBlocksColumn(
+                blocks = blocks,
+                isStreaming = false,
+                onViewCode = onViewCode,
+                onDownloadCode = onDownloadCode,
+                modifier = modifier
+            )
         }
     }
 }
@@ -268,6 +302,8 @@ fun OnyxMarkdownContent(
 private fun MarkdownBlocksColumn(
     blocks: List<MarkdownBlock>,
     isStreaming: Boolean,
+    onViewCode: (MarkdownBlock.CodeBlock) -> Unit,
+    onDownloadCode: (MarkdownBlock.CodeBlock) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val onyxColors = LocalOnyxColors.current
@@ -419,9 +455,11 @@ private fun MarkdownBlocksColumn(
                 }
 
                 is MarkdownBlock.CodeBlock -> {
-                    SimpleCodeCard(
+                    OnyxCodeCard(
                         block = block,
-                        isStreaming = isStreaming && block.isStreamingOpen
+                        isStreaming = isStreaming && block.isStreamingOpen,
+                        onViewCode = { onViewCode(block) },
+                        onDownloadCode = { onDownloadCode(block) }
                     )
                 }
             }
@@ -459,7 +497,7 @@ private fun OnyxMarkdownTable(
                         text = rendered,
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onBackground,
-                        modifier = Modifier.widthIn(min = 100.dp, max = 220.dp)
+                        modifier = Modifier.widthIn(min = 96.dp, max = 210.dp)
                     )
                 }
             }
@@ -478,7 +516,7 @@ private fun OnyxMarkdownTable(
                             text = rendered,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.widthIn(min = 100.dp, max = 220.dp)
+                            modifier = Modifier.widthIn(min = 96.dp, max = 210.dp)
                         )
                     }
                 }
@@ -487,15 +525,22 @@ private fun OnyxMarkdownTable(
     }
 }
 
+/**
+ * Proportionally bounded inline code card: previews up to [MAX_INLINE_CODE_PREVIEW_LINES]
+ * lines so huge code files never hijack the screen or stall the UI thread.
+ * Includes 1-tap Copy, Download (35+ formats), and View Full Code overlay.
+ */
 @Composable
-private fun SimpleCodeCard(
+private fun OnyxCodeCard(
     block: MarkdownBlock.CodeBlock,
-    isStreaming: Boolean
+    isStreaming: Boolean,
+    onViewCode: () -> Unit,
+    onDownloadCode: () -> Unit
 ) {
     val onyxColors = LocalOnyxColors.current
     val clipboard = LocalClipboardManager.current
     val haptics = LocalHapticFeedback.current
-    var copied by remember { mutableStateOf(false) }
+    var copied by remember(block.code.hashCode()) { mutableStateOf(false) }
 
     LaunchedEffect(copied) {
         if (copied) {
@@ -504,16 +549,25 @@ private fun SimpleCodeCard(
         }
     }
 
-    val renderedCode = remember(block.code, isStreaming, onyxColors) {
-        if (isStreaming) {
-            AnnotatedString(block.code, spanStyle = SpanStyle(color = onyxColors.syntaxPlain))
+    val isTruncated = block.lineCount > MAX_INLINE_CODE_PREVIEW_LINES
+    val previewSnippet = remember(block.code, isTruncated) {
+        if (!isTruncated) {
+            block.code
         } else {
-            highlightSyntax(block.code, onyxColors)
+            block.code.lineSequence().take(MAX_INLINE_CODE_PREVIEW_LINES).joinToString("\n")
+        }
+    }
+
+    val renderedPreview = remember(previewSnippet, isStreaming, onyxColors) {
+        if (isStreaming) {
+            AnnotatedString(previewSnippet, spanStyle = SpanStyle(color = onyxColors.syntaxPlain))
+        } else {
+            highlightSyntax(previewSnippet, onyxColors)
         }
     }
 
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(16.dp),
         color = onyxColors.codeBackground,
         border = BorderStroke(1.dp, onyxColors.hairlineSubtle),
         modifier = Modifier
@@ -525,18 +579,34 @@ private fun SimpleCodeCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(onyxColors.codeHeader)
-                    .padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                    .padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = block.language.ifBlank { "code" }.lowercase(),
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontFamily = JetBrainsMonoFamily
-                    ),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary)
                 )
-
-                Spacer(modifier = Modifier.weight(1f))
+                Spacer(modifier = Modifier.width(8.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = block.suggestedFileName,
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontFamily = JetBrainsMonoFamily,
+                            fontWeight = FontWeight.Medium
+                        ),
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "${block.spec.canonicalName} · ${block.lineCount} lines",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                        maxLines = 1
+                    )
+                }
 
                 IconButton(
                     onClick = {
@@ -545,13 +615,44 @@ private fun SimpleCodeCard(
                         copied = true
                     },
                     modifier = Modifier
-                        .size(48.dp)
+                        .size(44.dp)
                         .testTag("copy_code_button")
                 ) {
                     Icon(
                         imageVector = if (copied) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
                         contentDescription = stringResource(R.string.cd_copy_code),
                         tint = if (copied) onyxColors.successAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+
+                IconButton(
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onDownloadCode()
+                    },
+                    modifier = Modifier
+                        .size(44.dp)
+                        .testTag("download_code_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Download,
+                        contentDescription = stringResource(R.string.cd_download_code),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+
+                IconButton(
+                    onClick = onViewCode,
+                    modifier = Modifier
+                        .size(44.dp)
+                        .testTag("view_code_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.OpenInFull,
+                        contentDescription = stringResource(R.string.cd_view_code),
+                        tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -567,13 +668,39 @@ private fun SimpleCodeCard(
                     .padding(horizontal = 14.dp, vertical = 12.dp)
             ) {
                 Text(
-                    text = renderedCode,
+                    text = renderedPreview,
                     style = MaterialTheme.typography.bodySmall.copy(
                         fontFamily = JetBrainsMonoFamily,
                         fontSize = 12.5.sp,
                         lineHeight = 19.sp
                     )
                 )
+            }
+
+            if (isTruncated) {
+                HorizontalDivider(color = onyxColors.hairlineSubtle, thickness = 1.dp)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(onyxColors.codeHeader.copy(alpha = 0.7f))
+                        .clickable(onClick = onViewCode)
+                        .padding(horizontal = 14.dp, vertical = 11.dp)
+                        .testTag("expand_full_code_bar"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "View all ${block.lineCount} lines",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Icon(
+                        imageVector = Icons.Outlined.OpenInFull,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
             }
         }
     }
@@ -671,6 +798,11 @@ private val syntaxKeywords = setOf(
 private val SYNTAX_REGEX = Regex(
     """(//[^\n]*|#[^\n]*|/\*[\s\S]*?\*/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|@[A-Za-z_][A-Za-z0-9_]*|\b\d+(?:\.\d+)?[fFlL]?\b|\b[A-Za-z_][A-Za-z0-9_]*\b)"""
 )
+
+fun highlightSyntaxLine(line: String, colors: OnyxExtendedColors): AnnotatedString {
+    if (line.isEmpty()) return AnnotatedString("")
+    return highlightSyntax(line, colors)
+}
 
 private fun highlightSyntax(code: String, colors: OnyxExtendedColors): AnnotatedString {
     return buildAnnotatedString {

@@ -1,5 +1,6 @@
 package com.example.ai
 
+import android.util.Base64
 import com.example.data.model.ThinkingLevelOption
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -19,7 +20,8 @@ data class SarvamChatMessage(
 
 object SarvamClient {
 
-    private const val ENDPOINT_V2 = "https://api.sarvam.ai/v2/chat/completions"
+    private const val ENDPOINT_CHAT_V2 = "https://api.sarvam.ai/v2/chat/completions"
+    private const val ENDPOINT_TTS = "https://api.sarvam.ai/text-to-speech"
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
 
     suspend fun streamChat(
@@ -30,19 +32,18 @@ object SarvamClient {
         sessionAffinity: String,
         onDelta: (thoughtChunk: String, answerChunk: String) -> Unit
     ) = withContext(Dispatchers.IO) {
-        val cleanKey = apiKey.trim()
-        if (cleanKey.isEmpty()) {
-            throw MissingApiKeyException(
-                "Sarvam API key is not set. Tap API Keys to add your Sarvam key."
-            )
-        }
+        val cleanKey = requireSarvamKey(apiKey)
+
+        // Verified Sarvam reasoning_effort: null disables reasoning ("Off"), or "low"/"medium"/"high"
+        val effort = thinkingLevel.apiValue?.takeIf { it in setOf("low", "medium", "high") }
 
         try {
             executeStreamRequest(
                 apiKey = cleanKey,
                 modelId = modelId,
                 messages = messages,
-                reasoningEffort = thinkingLevel.key,
+                reasoningEffort = effort,
+                includeNullEffort = thinkingLevel == ThinkingLevelOption.OFF,
                 sessionAffinity = sessionAffinity,
                 onDelta = onDelta
             )
@@ -53,6 +54,7 @@ object SarvamClient {
                     modelId = modelId,
                     messages = messages,
                     reasoningEffort = null,
+                    includeNullEffort = false,
                     sessionAffinity = sessionAffinity,
                     onDelta = onDelta
                 )
@@ -62,11 +64,85 @@ object SarvamClient {
         }
     }
 
+    suspend fun generateAudio(
+        apiKey: String,
+        modelId: String,
+        promptText: String,
+        onStatus: (String) -> Unit
+    ): GeneratedMediaResult = withContext(Dispatchers.IO) {
+        val cleanKey = requireSarvamKey(apiKey)
+        onStatus("Synthesizing Sarvam voice…")
+
+        val text = promptText.trim().take(2400)
+        val langCode = detectIndicLanguageCode(text)
+
+        try {
+            executeTtsRequest(cleanKey, modelId, text, langCode, speaker = "simran_en_customer")
+        } catch (e: ProviderHttpException) {
+            // Automatic fallback to stable bulbul:v3 if v4-flash speaker/tier rejects
+            if (e.code == 400 || e.code == 404) {
+                executeTtsRequest(cleanKey, "bulbul:v3", text, langCode, speaker = "shubh")
+            } else {
+                throw e
+            }
+        }
+    }
+
+    private fun executeTtsRequest(
+        apiKey: String,
+        modelId: String,
+        text: String,
+        languageCode: String,
+        speaker: String
+    ): GeneratedMediaResult {
+        val payload = JSONObject().apply {
+            put("text", text)
+            put("language_code", languageCode)
+            put("model", modelId)
+            put("speaker", speaker)
+            put("speech_sample_rate", 22050)
+            put("output_audio_codec", "wav")
+        }
+
+        val request = Request.Builder()
+            .url(ENDPOINT_TTS)
+            .header("api-subscription-key", apiKey)
+            .header("Authorization", "Bearer $apiKey")
+            .post(payload.toString().toRequestBody(JSON_MEDIA))
+            .build()
+
+        val call = OnyxHttpClient.shared.newCall(request)
+        try {
+            call.execute().use { response ->
+                val raw = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    throw ProviderHttpException(response.code, parseErrorMessage(raw, response.code))
+                }
+                val root = JSONObject(raw)
+                val b64 = root.optJSONArray("audios")?.optString(0).orEmpty()
+                if (b64.isBlank()) {
+                    throw IOException("Sarvam TTS returned empty audio.")
+                }
+                val bytes = Base64.decode(b64, Base64.DEFAULT)
+                return GeneratedMediaResult(
+                    text = "Generated Sarvam speech ($languageCode).",
+                    mediaBytes = bytes,
+                    mimeType = "audio/wav",
+                    extension = "wav",
+                    suggestedName = "onyx_sarvam_audio_${System.currentTimeMillis()}.wav"
+                )
+            }
+        } finally {
+            call.cancel()
+        }
+    }
+
     private suspend fun executeStreamRequest(
         apiKey: String,
         modelId: String,
         messages: List<SarvamChatMessage>,
         reasoningEffort: String?,
+        includeNullEffort: Boolean,
         sessionAffinity: String,
         onDelta: (thoughtChunk: String, answerChunk: String) -> Unit
     ) {
@@ -87,11 +163,13 @@ object SarvamClient {
             put("stream", true)
             if (reasoningEffort != null) {
                 put("reasoning_effort", reasoningEffort)
+            } else if (includeNullEffort) {
+                put("reasoning_effort", JSONObject.NULL)
             }
         }
 
         val request = Request.Builder()
-            .url(ENDPOINT_V2)
+            .url(ENDPOINT_CHAT_V2)
             .header("Authorization", "Bearer $apiKey")
             .header("api-subscription-key", apiKey)
             .header("Accept", "text/event-stream")
@@ -143,6 +221,33 @@ object SarvamClient {
         } finally {
             call.cancel()
         }
+    }
+
+    private fun detectIndicLanguageCode(text: String): String {
+        for (ch in text) {
+            when (ch.code) {
+                in 0x0900..0x097F -> return "hi-IN"
+                in 0x0980..0x09FF -> return "bn-IN"
+                in 0x0A00..0x0A7F -> return "pa-IN"
+                in 0x0A80..0x0AFF -> return "gu-IN"
+                in 0x0B00..0x0B7F -> return "od-IN"
+                in 0x0B80..0x0BFF -> return "ta-IN"
+                in 0x0C00..0x0C7F -> return "te-IN"
+                in 0x0C80..0x0CFF -> return "kn-IN"
+                in 0x0D00..0x0D7F -> return "ml-IN"
+            }
+        }
+        return "en-IN"
+    }
+
+    private fun requireSarvamKey(apiKey: String): String {
+        val clean = apiKey.trim()
+        if (clean.isEmpty()) {
+            throw MissingApiKeyException(
+                "Sarvam API key is not set. Tap API Keys to add your Sarvam key."
+            )
+        }
+        return clean
     }
 
     private fun JSONObject.optNullableString(key: String): String {

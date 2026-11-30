@@ -24,9 +24,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Stop
@@ -59,6 +62,7 @@ import com.example.R
 import com.example.data.model.AttachmentItem
 import com.example.data.model.AttachmentType
 import com.example.data.model.ChatSettings
+import com.example.data.model.ModelCapability
 import com.example.ui.theme.LocalOnyxColors
 import java.io.File
 
@@ -75,6 +79,7 @@ fun ChatComposer(
     onPickFiles: () -> Unit,
     onRemoveAttachment: (String) -> Unit,
     onCycleThinkingLevel: () -> Unit,
+    onOpenModelPicker: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val onyxColors = LocalOnyxColors.current
@@ -82,6 +87,12 @@ fun ChatComposer(
     var showAttachMenu by remember { mutableStateOf(false) }
 
     val canSend = draft.isNotBlank() || pendingAttachments.isNotEmpty()
+    val placeholderText = when (settings.model.capability) {
+        ModelCapability.IMAGE -> "Describe an image to create…"
+        ModelCapability.AUDIO -> "Type text to turn into speech…"
+        ModelCapability.VIDEO -> "Describe a video scene to render…"
+        ModelCapability.CHAT -> stringResource(R.string.composer_placeholder)
+    }
 
     Column(
         modifier = modifier
@@ -125,7 +136,7 @@ fun ChatComposer(
                 ) {
                     if (draft.isEmpty()) {
                         Text(
-                            text = stringResource(R.string.composer_placeholder),
+                            text = placeholderText,
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
                         )
@@ -177,7 +188,7 @@ fun ChatComposer(
                             DropdownMenuItem(
                                 text = {
                                     Text(
-                                        text = if (settings.model.supportsImages) "Photos" else "Photos (Gemini only)",
+                                        text = if (settings.model.supportsImageInput) "Photos" else "Photos (Gemini / Custom)",
                                         style = MaterialTheme.typography.bodyMedium
                                     )
                                 },
@@ -215,34 +226,72 @@ fun ChatComposer(
                         }
                     }
 
-                    Surface(
-                        onClick = {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onCycleThinkingLevel()
-                        },
-                        shape = RoundedCornerShape(999.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        border = BorderStroke(1.dp, onyxColors.hairlineSubtle),
-                        modifier = Modifier
-                            .height(34.dp)
-                            .testTag("thinking_cycle_chip")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    if (settings.model.supportsThinking) {
+                        val activeTier = settings.effectiveThinkingLevel
+                        Surface(
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onCycleThinkingLevel()
+                            },
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            border = BorderStroke(1.dp, onyxColors.hairlineSubtle),
+                            modifier = Modifier
+                                .height(36.dp)
+                                .testTag("thinking_cycle_chip")
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(6.dp)
-                                    .clip(CircleShape)
-                                    .background(onyxColors.thinkingAccent)
-                            )
-                            Text(
-                                text = settings.thinkingLevel.displayName,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 13.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(onyxColors.thinkingAccent)
+                                )
+                                Text(
+                                    text = "Think: ${activeTier.displayName}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onBackground
+                                )
+                            }
+                        }
+                    } else {
+                        val cap = settings.model.capability
+                        val accent = onyxColors.providerAccent(settings.model.provider)
+                        Surface(
+                            onClick = onOpenModelPicker,
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            border = BorderStroke(1.dp, accent.copy(alpha = 0.4f)),
+                            modifier = Modifier
+                                .height(36.dp)
+                                .testTag("capability_mode_chip")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 13.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = when (cap) {
+                                        ModelCapability.IMAGE -> Icons.Outlined.Image
+                                        ModelCapability.AUDIO -> Icons.Outlined.GraphicEq
+                                        ModelCapability.VIDEO -> Icons.Outlined.Movie
+                                        ModelCapability.CHAT -> Icons.Outlined.AutoAwesome
+                                    },
+                                    contentDescription = null,
+                                    tint = accent,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = "${cap.label} mode",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onBackground
+                                )
+                            }
                         }
                     }
 

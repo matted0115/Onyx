@@ -13,10 +13,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -25,23 +28,30 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -49,29 +59,41 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.R
 import com.example.data.local.ChatMessageEntity
+import com.example.data.media.AudioPlaybackState
 import com.example.data.model.AiModelOption
+import com.example.data.model.AttachmentItem
 import com.example.data.model.AttachmentJsonCodec
 import com.example.data.model.AttachmentType
 import com.example.data.model.LiveStreamState
 import com.example.data.model.MessageStatus
-import com.example.data.model.ModelProvider
+import com.example.data.model.ModelCapability
 import com.example.data.preferences.ApiKeysConfig
+import com.example.ui.markdown.MarkdownBlock
 import com.example.ui.markdown.OnyxMarkdownContent
 import com.example.ui.markdown.parseMarkdownBlocks
+import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalOnyxColors
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
+
+private const val STREAM_PLAIN_THRESHOLD = 1_200
+private const val ASYNC_PARSE_THRESHOLD = 600
 
 @Composable
 fun UserMessageItem(
@@ -167,10 +189,18 @@ fun AssistantMessageItem(
     message: ChatMessageEntity,
     apiKeys: ApiKeysConfig,
     liveStream: LiveStreamState?,
+    audioPlayback: AudioPlaybackState,
     onRegenerate: () -> Unit,
     onRetryWithModel: (AiModelOption) -> Unit,
     onOpenApiKeys: () -> Unit,
     onShareText: (String) -> Unit,
+    onOpenImage: (String) -> Unit,
+    onOpenVideo: (AttachmentItem) -> Unit,
+    onSaveMedia: (AttachmentItem) -> Unit,
+    onToggleAudio: (String) -> Unit,
+    onSeekAudio: (String, Int) -> Unit,
+    onViewCode: (MarkdownBlock.CodeBlock) -> Unit,
+    onDownloadCode: (MarkdownBlock.CodeBlock) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val onyxColors = LocalOnyxColors.current
@@ -183,6 +213,11 @@ fun AssistantMessageItem(
 
     val effectiveThought = if (isLive) liveStream.thoughtText else message.thoughtProcess
     val effectiveAnswer = if (isLive) liveStream.answerText else message.content
+    val liveStatusNote = if (isLive) liveStream.statusNote else ""
+
+    val attachments = remember(message.attachmentsJson) {
+        AttachmentJsonCodec.decode(message.attachmentsJson)
+    }
 
     val modelOption = remember(message.modelId) {
         AiModelOption.fromModelId(message.modelId)
@@ -194,8 +229,29 @@ fun AssistantMessageItem(
     }
     val providerAccent = onyxColors.providerAccent(modelOption.provider)
 
-    val parsedBlocks = remember(effectiveAnswer) {
-        parseMarkdownBlocks(effectiveAnswer)
+    // Zero-lag rendering strategy:
+    // 1. Long live streams render as lightweight raw text (no per-token regex/layout thrash).
+    // 2. Finished large responses parse Markdown blocks off the Main Thread on Dispatchers.Default.
+    val useLightweightStreamView = isGenerating && effectiveAnswer.length > STREAM_PLAIN_THRESHOLD
+
+    val parsedBlocks by produceState<List<MarkdownBlock>>(
+        initialValue = if (!useLightweightStreamView && effectiveAnswer.length <= ASYNC_PARSE_THRESHOLD) {
+            parseMarkdownBlocks(effectiveAnswer)
+        } else {
+            emptyList()
+        },
+        key1 = effectiveAnswer,
+        key2 = useLightweightStreamView
+    ) {
+        if (useLightweightStreamView || effectiveAnswer.isBlank()) {
+            value = emptyList()
+        } else if (effectiveAnswer.length <= ASYNC_PARSE_THRESHOLD) {
+            value = parseMarkdownBlocks(effectiveAnswer)
+        } else {
+            value = withContext(Dispatchers.Default) {
+                parseMarkdownBlocks(effectiveAnswer)
+            }
+        }
     }
 
     var thoughtExpanded by rememberSaveable(message.id) { mutableStateOf(false) }
@@ -230,7 +286,8 @@ fun AssistantMessageItem(
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false)
             )
             if (isGenerating) {
                 CircularProgressIndicator(
@@ -305,18 +362,104 @@ fun AssistantMessageItem(
             }
         }
 
+        // Status indicator while waiting for first token or media job progress
         if (isGenerating && effectiveAnswer.isBlank() && effectiveThought.isBlank()) {
+            val statusLabel = liveStatusNote.ifBlank {
+                when (modelOption.capability) {
+                    ModelCapability.IMAGE -> "Creating image…"
+                    ModelCapability.AUDIO -> "Synthesizing audio…"
+                    ModelCapability.VIDEO -> "Rendering video…"
+                    ModelCapability.CHAT -> "Thinking…"
+                }
+            }
             Text(
-                text = "Thinking…",
+                text = statusLabel,
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
             )
         }
 
-        if (parsedBlocks.isNotEmpty()) {
+        // Generated media attachments (Images, Audio, Video)
+        if (attachments.isNotEmpty()) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = if (effectiveAnswer.isNotBlank()) 10.dp else 4.dp)
+            ) {
+                attachments.forEach { item ->
+                    when (item.type) {
+                        AttachmentType.IMAGE -> GeneratedImageCard(
+                            item = item,
+                            onOpen = { onOpenImage(item.localFilePath) },
+                            onSave = { onSaveMedia(item) }
+                        )
+                        AttachmentType.AUDIO -> GeneratedAudioCard(
+                            item = item,
+                            playback = audioPlayback,
+                            accent = providerAccent,
+                            onTogglePlay = { onToggleAudio(item.localFilePath) },
+                            onSeek = { pos -> onSeekAudio(item.localFilePath, pos) },
+                            onSave = { onSaveMedia(item) }
+                        )
+                        AttachmentType.VIDEO -> GeneratedVideoCard(
+                            item = item,
+                            accent = providerAccent,
+                            onPlay = { onOpenVideo(item) },
+                            onSave = { onSaveMedia(item) }
+                        )
+                        else -> Unit
+                    }
+                }
+            }
+        }
+
+        // Response text / markdown body
+        if (useLightweightStreamView) {
+            val previewTail = remember(effectiveAnswer) {
+                if (effectiveAnswer.length > 2_400) {
+                    "…\n" + effectiveAnswer.takeLast(2_400)
+                } else {
+                    effectiveAnswer
+                }
+            }
+            val approxLines = remember(effectiveAnswer) {
+                effectiveAnswer.count { it == '\n' } + 1
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(1.dp, onyxColors.hairlineSubtle)
+                ) {
+                    Text(
+                        text = "Writing long response · $approxLines lines",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = providerAccent,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+                Text(
+                    text = "$previewTail ▍",
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontFamily = if ("```" in previewTail) JetBrainsMonoFamily else MaterialTheme.typography.bodyMedium.fontFamily
+                    ),
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+            }
+        } else if (parsedBlocks.isNotEmpty()) {
             OnyxMarkdownContent(
                 blocks = parsedBlocks,
-                isStreaming = isGenerating
+                isStreaming = isGenerating,
+                onViewCode = onViewCode,
+                onDownloadCode = onDownloadCode
+            )
+        } else if (effectiveAnswer.isNotBlank()) {
+            // Brief frame while Dispatchers.Default finishes parsing large markdown
+            Text(
+                text = effectiveAnswer.take(800),
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onBackground
             )
         }
 
@@ -404,54 +547,118 @@ fun AssistantMessageItem(
             }
         }
 
-        if (!isGenerating && effectiveAnswer.isNotBlank()) {
+        if (!isGenerating && (effectiveAnswer.isNotBlank() || attachments.isNotEmpty())) {
             Row(
                 modifier = Modifier.padding(top = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(
-                    onClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        clipboard.setText(AnnotatedString(effectiveAnswer))
-                        copied = true
-                    },
-                    modifier = Modifier
-                        .size(40.dp)
-                        .testTag("copy_message_button")
-                ) {
-                    Icon(
-                        imageVector = if (copied) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
-                        contentDescription = "Copy response",
-                        tint = if (copied) onyxColors.successAccent else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(17.dp)
-                    )
+                if (effectiveAnswer.isNotBlank()) {
+                    IconButton(
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            clipboard.setText(AnnotatedString(effectiveAnswer))
+                            copied = true
+                        },
+                        modifier = Modifier
+                            .size(44.dp)
+                            .testTag("copy_message_button")
+                    ) {
+                        Icon(
+                            imageVector = if (copied) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
+                            contentDescription = "Copy response",
+                            tint = if (copied) onyxColors.successAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
 
                 IconButton(
                     onClick = onRegenerate,
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(44.dp)
                         .testTag("regenerate_message_button")
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Refresh,
                         contentDescription = "Regenerate response",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(19.dp)
                     )
                 }
 
+                if (effectiveAnswer.isNotBlank()) {
+                    IconButton(
+                        onClick = { onShareText(effectiveAnswer) },
+                        modifier = Modifier
+                            .size(44.dp)
+                            .testTag("share_message_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Share,
+                            contentDescription = "Share response",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GeneratedImageCard(
+    item: AttachmentItem,
+    onOpen: () -> Unit,
+    onSave: () -> Unit
+) {
+    val onyxColors = LocalOnyxColors.current
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, onyxColors.hairlineSubtle),
+        modifier = Modifier
+            .fillMaxWidth()
+            .widthIn(max = 360.dp)
+            .testTag("generated_image_card")
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            AsyncImage(
+                model = File(item.localFilePath),
+                contentDescription = item.displayName,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 170.dp, max = 260.dp)
+                    .clickable(onClick = onOpen)
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                    .padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = item.displayName,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
                 IconButton(
-                    onClick = { onShareText(effectiveAnswer) },
+                    onClick = onSave,
                     modifier = Modifier
-                        .size(40.dp)
-                        .testTag("share_message_button")
+                        .size(44.dp)
+                        .testTag("save_generated_image_button")
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.Share,
-                        contentDescription = "Share response",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(17.dp)
+                        imageVector = Icons.Outlined.Download,
+                        contentDescription = stringResource(R.string.cd_save_media),
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(19.dp)
                     )
                 }
             }
@@ -459,10 +666,221 @@ fun AssistantMessageItem(
     }
 }
 
+@Composable
+private fun GeneratedAudioCard(
+    item: AttachmentItem,
+    playback: AudioPlaybackState,
+    accent: Color,
+    onTogglePlay: () -> Unit,
+    onSeek: (Int) -> Unit,
+    onSave: () -> Unit
+) {
+    val onyxColors = LocalOnyxColors.current
+    val isActive = playback.activePath == item.localFilePath
+    val isPlaying = isActive && playback.isPlaying
+    val duration = if (isActive && playback.durationMs > 0) playback.durationMs else 1
+    val position = if (isActive) playback.positionMs.coerceIn(0, duration) else 0
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, if (isPlaying) accent.copy(alpha = 0.5f) else onyxColors.hairlineSubtle),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("generated_audio_card")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Surface(
+                onClick = onTogglePlay,
+                shape = CircleShape,
+                color = accent,
+                modifier = Modifier
+                    .size(44.dp)
+                    .testTag("play_audio_button")
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        contentDescription = stringResource(
+                            if (isPlaying) R.string.cd_pause_audio else R.string.cd_play_audio
+                        ),
+                        tint = Color.Black,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
+
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.GraphicEq,
+                        contentDescription = null,
+                        tint = accent,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Text(
+                        text = item.displayName,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = if (isActive) "${formatMs(position)} / ${formatMs(duration)}" else formatSize(item.sizeBytes),
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                Slider(
+                    value = if (isActive) position.toFloat() / duration.toFloat() else 0f,
+                    onValueChange = { frac ->
+                        if (isActive) onSeek((frac * duration).toInt())
+                    },
+                    colors = SliderDefaults.colors(
+                        thumbColor = accent,
+                        activeTrackColor = accent,
+                        inactiveTrackColor = onyxColors.hairlineStrong
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(28.dp)
+                )
+            }
+
+            IconButton(
+                onClick = onSave,
+                modifier = Modifier
+                    .size(44.dp)
+                    .testTag("save_generated_audio_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Download,
+                    contentDescription = stringResource(R.string.cd_save_media),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(19.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun GeneratedVideoCard(
+    item: AttachmentItem,
+    accent: Color,
+    onPlay: () -> Unit,
+    onSave: () -> Unit
+) {
+    val onyxColors = LocalOnyxColors.current
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, onyxColors.hairlineSubtle),
+        modifier = Modifier
+            .fillMaxWidth()
+            .widthIn(max = 360.dp)
+            .testTag("generated_video_card")
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(190.dp)
+                    .background(
+                        Brush.linearGradient(
+                            listOf(
+                                MaterialTheme.colorScheme.surfaceContainerHigh,
+                                MaterialTheme.colorScheme.surfaceContainerLowest
+                            )
+                        )
+                    )
+                    .clickable(onClick = onPlay),
+                contentAlignment = Alignment.Center
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = accent.copy(alpha = 0.92f),
+                    modifier = Modifier.size(56.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                        Icon(
+                            imageVector = Icons.Rounded.PlayArrow,
+                            contentDescription = stringResource(R.string.cd_play_video),
+                            tint = Color.Black,
+                            modifier = Modifier.size(30.dp)
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                    .padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = item.displayName,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "Tap to play · ${formatSize(item.sizeBytes)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(modifier = Modifier.width(6.dp))
+                IconButton(
+                    onClick = onSave,
+                    modifier = Modifier
+                        .size(44.dp)
+                        .testTag("save_generated_video_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Download,
+                        contentDescription = stringResource(R.string.cd_save_media),
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun formatMs(ms: Int): String {
+    val totalSec = (ms / 1000).coerceAtLeast(0)
+    val min = totalSec / 60
+    val sec = totalSec % 60
+    return String.format(Locale.US, "%d:%02d", min, sec)
+}
+
+private fun formatSize(bytes: Long): String = when {
+    bytes >= 1_048_576L -> String.format(Locale.US, "%.1f MB", bytes / 1_048_576.0)
+    bytes >= 1_024L -> String.format(Locale.US, "%d KB", bytes / 1_024L)
+    else -> "$bytes B"
+}
+
 private fun pickAlternateModel(current: AiModelOption, keys: ApiKeysConfig): AiModelOption? {
     val candidates = listOf(
+        AiModelOption.GEMINI_3_8_FLASH,
         AiModelOption.SARVAM_105B,
-        AiModelOption.GEMINI_2_5_FLASH,
         AiModelOption.CUSTOM_OPENAI
     ).filter { it.provider != current.provider }
     return candidates.firstOrNull { keys.isConfigured(it.provider) }

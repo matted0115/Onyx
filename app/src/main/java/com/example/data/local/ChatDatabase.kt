@@ -102,6 +102,12 @@ interface ChatDao {
         mediaResolution: String
     )
 
+    @Query("UPDATE chat_messages SET attachmentsJson = :attachmentsJson WHERE id = :messageId")
+    suspend fun updateMessageAttachments(
+        messageId: String,
+        attachmentsJson: String
+    )
+
     @Query(
         "UPDATE chat_threads SET isGenerating = :isGenerating, updatedAt = :updatedAt, " +
             "lastPreview = CASE WHEN :preview IS NOT NULL THEN :preview ELSE lastPreview END " +

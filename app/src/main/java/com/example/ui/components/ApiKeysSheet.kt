@@ -10,7 +10,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -27,6 +27,7 @@ import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -63,7 +64,7 @@ private data class CustomPreset(
 
 private val CustomPresets = listOf(
     CustomPreset("OpenAI", "https://api.openai.com/v1", "gpt-4o-mini"),
-    CustomPreset("OpenRouter", "https://openrouter.ai/api/v1", "google/gemini-2.5-flash"),
+    CustomPreset("OpenRouter", "https://openrouter.ai/api/v1", "google/gemini-3.8-flash"),
     CustomPreset("Groq", "https://api.groq.com/openai/v1", "llama-3.3-70b-versatile"),
     CustomPreset("DeepSeek", "https://api.deepseek.com/v1", "deepseek-chat")
 )
@@ -90,67 +91,100 @@ fun ApiKeysSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
+                .heightIn(max = 640.dp)
                 .navigationBarsPadding()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = "API Keys",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                    modifier = Modifier.weight(1f)
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Lock,
-                        contentDescription = null,
-                        tint = onyxColors.successAccent,
-                        modifier = Modifier.size(14.dp)
-                    )
                     Text(
-                        text = "Encrypted on this device · Sent only to your chosen provider",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        text = "API Keys",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onBackground
                     )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Lock,
+                            contentDescription = null,
+                            tint = onyxColors.successAccent,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = "Encrypted on device · Direct to provider",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                Button(
+                    onClick = onDismiss,
+                    shape = RoundedCornerShape(999.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.onBackground,
+                        contentColor = MaterialTheme.colorScheme.background
+                    ),
+                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp),
+                    modifier = Modifier.testTag("api_keys_done_button")
+                ) {
+                    Text("Done", style = MaterialTheme.typography.labelLarge)
                 }
             }
 
-            // 1. Sarvam AI Card
-            SimpleKeyProviderCard(
-                title = "Sarvam AI",
-                helper = "Get a key at dashboard.sarvam.ai",
-                placeholder = "sk_...",
-                accent = onyxColors.sarvamAccent,
-                savedKey = apiKeys.sarvamApiKey,
-                testTagPrefix = "sarvam",
-                onSave = onSaveSarvamKey,
-                onClear = { onClearProvider(ModelProvider.SARVAM) }
-            )
+            HorizontalDivider(color = onyxColors.hairlineSubtle, thickness = 1.dp)
 
-            // 2. Gemini Card
-            SimpleKeyProviderCard(
-                title = "Gemini",
-                helper = "Get a key at aistudio.google.com/apikey",
-                placeholder = "AIza...",
-                accent = onyxColors.geminiAccent,
-                savedKey = apiKeys.geminiApiKey,
-                testTagPrefix = "gemini",
-                onSave = onSaveGeminiKey,
-                onClear = { onClearProvider(ModelProvider.GEMINI) }
-            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                // 1. Gemini Card
+                SimpleKeyProviderCard(
+                    title = "Gemini",
+                    helper = "Chat, Nano Banana Image, TTS & Omni Video · aistudio.google.com",
+                    placeholder = "AIza...",
+                    accent = onyxColors.geminiAccent,
+                    savedKey = apiKeys.geminiApiKey,
+                    testTagPrefix = "gemini",
+                    onSave = onSaveGeminiKey,
+                    onClear = { onClearProvider(ModelProvider.GEMINI) }
+                )
 
-            // 3. Custom OpenAI-Compatible API Card
-            CustomApiCard(
-                apiKeys = apiKeys,
-                accent = onyxColors.customAccent,
-                onSave = onSaveCustomConfig,
-                onClear = { onClearProvider(ModelProvider.CUSTOM) }
-            )
+                // 2. Sarvam AI Card
+                SimpleKeyProviderCard(
+                    title = "Sarvam AI",
+                    helper = "Sarvam 105B, 30B, M & Bulbul v4 Voice · dashboard.sarvam.ai",
+                    placeholder = "sk_...",
+                    accent = onyxColors.sarvamAccent,
+                    savedKey = apiKeys.sarvamApiKey,
+                    testTagPrefix = "sarvam",
+                    onSave = onSaveSarvamKey,
+                    onClear = { onClearProvider(ModelProvider.SARVAM) }
+                )
+
+                // 3. Custom OpenAI-Compatible API Card
+                CustomApiCard(
+                    apiKeys = apiKeys,
+                    accent = onyxColors.customAccent,
+                    onSave = onSaveCustomConfig,
+                    onClear = { onClearProvider(ModelProvider.CUSTOM) }
+                )
+            }
         }
     }
 }
@@ -262,7 +296,7 @@ private fun SimpleKeyProviderCard(
                 Text(
                     text = helper,
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
                     modifier = Modifier.weight(1f)
                 )
 
@@ -372,7 +406,6 @@ private fun CustomApiCard(
                 )
             }
 
-            // 1-tap presets for popular OpenAI-compatible APIs
             Row(
                 modifier = Modifier
                     .fillMaxWidth()

@@ -24,22 +24,37 @@ class SettingsRepository(private val context: Context) {
     }
 
     val settingsFlow: Flow<ChatSettings> = context.onyxSettingsStore.data.map { prefs ->
+        val model = AiModelOption.fromModelId(
+            prefs[Keys.MODEL_ID] ?: AiModelOption.GEMINI_3_8_FLASH.modelId,
+            AiModelOption.GEMINI_3_8_FLASH
+        )
+        val rawThinking = ThinkingLevelOption.fromKey(
+            prefs[Keys.THINKING_LEVEL] ?: model.defaultThinkingLevel.key
+        )
         ChatSettings(
-            model = AiModelOption.fromModelId(
-                prefs[Keys.MODEL_ID] ?: AiModelOption.SARVAM_105B.modelId,
-                AiModelOption.SARVAM_105B
-            ),
-            thinkingLevel = ThinkingLevelOption.fromKey(
-                prefs[Keys.THINKING_LEVEL] ?: ThinkingLevelOption.LOW.key
-            )
+            model = model,
+            thinkingLevel = model.clampThinking(rawThinking)
         )
     }
 
+    /**
+     * Atomically updates the selected model and clamps the thinking level to a tier verified
+     * for that exact model in a single DataStore edit transaction.
+     */
     suspend fun updateModel(model: AiModelOption) {
-        context.onyxSettingsStore.edit { it[Keys.MODEL_ID] = model.modelId }
+        context.onyxSettingsStore.edit { prefs ->
+            prefs[Keys.MODEL_ID] = model.modelId
+            val current = ThinkingLevelOption.fromKey(
+                prefs[Keys.THINKING_LEVEL] ?: model.defaultThinkingLevel.key
+            )
+            prefs[Keys.THINKING_LEVEL] = model.clampThinking(current).key
+        }
     }
 
-    suspend fun updateThinkingLevel(level: ThinkingLevelOption) {
-        context.onyxSettingsStore.edit { it[Keys.THINKING_LEVEL] = level.key }
+    suspend fun updateThinkingLevel(model: AiModelOption, level: ThinkingLevelOption) {
+        val valid = model.clampThinking(level)
+        context.onyxSettingsStore.edit { prefs ->
+            prefs[Keys.THINKING_LEVEL] = valid.key
+        }
     }
 }

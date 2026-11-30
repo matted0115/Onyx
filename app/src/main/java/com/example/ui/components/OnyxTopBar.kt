@@ -50,10 +50,15 @@ fun OnyxTopBar(
     val onyxColors = LocalOnyxColors.current
     val providerColor = onyxColors.providerAccent(settings.model.provider)
     val activeKeyReady = apiKeys.isConfigured(settings.model.provider)
-    val pillLabel = if (settings.model == AiModelOption.CUSTOM_OPENAI) {
+    val baseName = if (settings.model == AiModelOption.CUSTOM_OPENAI) {
         apiKeys.customModelId.substringAfterLast('/').ifBlank { settings.model.shortName }
     } else {
         settings.model.shortName
+    }
+    val pillLabel = if (settings.model.supportsThinking) {
+        "$baseName · ${settings.effectiveThinkingLevel.shortLabel}"
+    } else {
+        baseName
     }
 
     Row(
@@ -62,7 +67,7 @@ fun OnyxTopBar(
             .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding()
             .padding(horizontal = 6.dp, vertical = 6.dp)
-            .height(52.dp),
+            .height(54.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
@@ -87,7 +92,7 @@ fun OnyxTopBar(
             border = BorderStroke(1.dp, onyxColors.hairlineSubtle),
             modifier = Modifier
                 .height(40.dp)
-                .widthIn(max = 200.dp)
+                .widthIn(min = 128.dp, max = 224.dp)
                 .testTag("model_selector_pill")
         ) {
             Row(
@@ -106,7 +111,8 @@ fun OnyxTopBar(
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onBackground,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
                 )
                 Icon(
                     imageVector = Icons.Rounded.KeyboardArrowDown,

@@ -26,7 +26,6 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -38,15 +37,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.model.AttachmentItem
 import com.example.ui.components.ApiKeysSheet
 import com.example.ui.components.AssistantMessageItem
 import com.example.ui.components.ChatComposer
+import com.example.ui.components.CodeViewerOverlay
 import com.example.ui.components.EmptyChatCanvas
 import com.example.ui.components.ImageLightboxOverlay
 import com.example.ui.components.ModelConfigSheet
 import com.example.ui.components.OnyxTopBar
 import com.example.ui.components.ThreadDrawerContent
 import com.example.ui.components.UserMessageItem
+import com.example.ui.components.VideoPlayerOverlay
+import com.example.ui.markdown.MarkdownBlock
 import kotlinx.coroutines.launch
 
 @Composable
@@ -59,6 +62,9 @@ fun OnyxApp(viewModel: ChatViewModel) {
     var showModelSheet by remember { mutableStateOf(false) }
     var showApiKeysSheet by remember { mutableStateOf(false) }
     var lightboxPath by remember { mutableStateOf<String?>(null) }
+    var activeCodeViewer by remember { mutableStateOf<MarkdownBlock.CodeBlock?>(null) }
+    var activeVideoPlayer by remember { mutableStateOf<AttachmentItem?>(null) }
+    var pendingSaveAsCode by remember { mutableStateOf<MarkdownBlock.CodeBlock?>(null) }
 
     LaunchedEffect(Unit) {
         viewModel.snackbarEvents.collect { message ->
@@ -80,6 +86,16 @@ fun OnyxApp(viewModel: ChatViewModel) {
         contract = ActivityResultContracts.OpenMultipleDocuments()
     ) { uris ->
         if (uris.isNotEmpty()) viewModel.addAttachments(uris)
+    }
+
+    val saveCodeAsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("*/*")
+    ) { uri ->
+        val block = pendingSaveAsCode
+        pendingSaveAsCode = null
+        if (uri != null && block != null) {
+            viewModel.saveCodeToUri(uri, block.code)
+        }
     }
 
     val shareText: (String) -> Unit = remember(context) {
@@ -134,6 +150,7 @@ fun OnyxApp(viewModel: ChatViewModel) {
                     ChatComposerHost(
                         viewModel = viewModel,
                         onOpenApiKeys = { showApiKeysSheet = true },
+                        onOpenModelPicker = { showModelSheet = true },
                         onPickPhotos = {
                             photoPickerLauncher.launch(
                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
@@ -150,6 +167,8 @@ fun OnyxApp(viewModel: ChatViewModel) {
                 ChatFeedHost(
                     viewModel = viewModel,
                     onOpenImage = { lightboxPath = it },
+                    onOpenVideo = { activeVideoPlayer = it },
+                    onViewCode = { activeCodeViewer = it },
                     onOpenApiKeys = { showApiKeysSheet = true },
                     onShareText = shareText,
                     modifier = Modifier
@@ -188,6 +207,26 @@ fun OnyxApp(viewModel: ChatViewModel) {
             ImageLightboxOverlay(
                 filePath = path,
                 onDismiss = { lightboxPath = null }
+            )
+        }
+
+        activeCodeViewer?.let { block ->
+            CodeViewerOverlay(
+                block = block,
+                onDownload = { viewModel.downloadCodeFile(block) },
+                onSaveAs = {
+                    pendingSaveAsCode = block
+                    saveCodeAsLauncher.launch(block.suggestedFileName)
+                },
+                onDismiss = { activeCodeViewer = null }
+            )
+        }
+
+        activeVideoPlayer?.let { item ->
+            VideoPlayerOverlay(
+                item = item,
+                onSave = { viewModel.saveMediaToDevice(item) },
+                onDismiss = { activeVideoPlayer = null }
             )
         }
     }
@@ -247,6 +286,8 @@ private fun ThreadDrawerHost(
 private fun ChatFeedHost(
     viewModel: ChatViewModel,
     onOpenImage: (String) -> Unit,
+    onOpenVideo: (AttachmentItem) -> Unit,
+    onViewCode: (MarkdownBlock.CodeBlock) -> Unit,
     onOpenApiKeys: () -> Unit,
     onShareText: (String) -> Unit,
     modifier: Modifier = Modifier
@@ -256,26 +297,16 @@ private fun ChatFeedHost(
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val apiKeys by viewModel.apiKeys.collectAsStateWithLifecycle()
     val liveStreams by viewModel.liveStreams.collectAsStateWithLifecycle()
+    val audioPlayback by viewModel.audioPlayback.collectAsStateWithLifecycle()
     val liveStream = liveStreams[activeThreadId]
 
     val listState = rememberLazyListState()
-    val isNearBottom by remember {
-        derivedStateOf {
-            val total = listState.layoutInfo.totalItemsCount
-            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-            total == 0 || lastVisible >= total - 2
-        }
-    }
 
+    // Scroll calmly ONLY when a new message is added or thread changes — never thrash scroll
+    // on every streamed token (which caused freezes during long code responses).
     LaunchedEffect(activeThreadId, messages.size) {
         if (messages.isNotEmpty()) {
             listState.animateScrollToItem(messages.lastIndex)
-        }
-    }
-
-    LaunchedEffect(liveStream?.answerText?.length) {
-        if (liveStream != null && isNearBottom && messages.isNotEmpty()) {
-            listState.scrollToItem(messages.lastIndex)
         }
     }
 
@@ -287,13 +318,21 @@ private fun ChatFeedHost(
             EmptyChatCanvas(
                 settings = settings,
                 apiKeys = apiKeys,
-                onSelectPrompt = { prompt -> viewModel.sendMessage(prompt) },
+                onSelectPrompt = { prompt ->
+                    if (!apiKeys.isConfigured(settings.model.provider)) {
+                        viewModel.notify("Add your ${settings.model.provider.label} API key first")
+                        onOpenApiKeys()
+                    } else {
+                        viewModel.sendMessage(prompt)
+                    }
+                },
+                onSelectCapability = viewModel::selectCapabilityDefault,
                 onOpenApiKeys = onOpenApiKeys
             )
         } else {
             LazyColumn(
                 state = listState,
-                contentPadding = PaddingValues(top = 8.dp, bottom = 20.dp),
+                contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
                 modifier = Modifier
                     .fillMaxSize()
                     .widthIn(max = 760.dp)
@@ -314,10 +353,18 @@ private fun ChatFeedHost(
                             message = message,
                             apiKeys = apiKeys,
                             liveStream = if (liveStream?.messageId == message.id) liveStream else null,
+                            audioPlayback = audioPlayback,
                             onRegenerate = { viewModel.regenerateMessage(message.id) },
                             onRetryWithModel = { model -> viewModel.retryWithModel(message.id, model) },
                             onOpenApiKeys = onOpenApiKeys,
                             onShareText = onShareText,
+                            onOpenImage = onOpenImage,
+                            onOpenVideo = onOpenVideo,
+                            onSaveMedia = viewModel::saveMediaToDevice,
+                            onToggleAudio = viewModel::toggleAudio,
+                            onSeekAudio = viewModel::seekAudio,
+                            onViewCode = onViewCode,
+                            onDownloadCode = viewModel::downloadCodeFile,
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
@@ -331,6 +378,7 @@ private fun ChatFeedHost(
 private fun ChatComposerHost(
     viewModel: ChatViewModel,
     onOpenApiKeys: () -> Unit,
+    onOpenModelPicker: () -> Unit,
     onPickPhotos: () -> Unit,
     onPickFiles: () -> Unit
 ) {
@@ -363,6 +411,7 @@ private fun ChatComposerHost(
         onPickPhotos = onPickPhotos,
         onPickFiles = onPickFiles,
         onRemoveAttachment = viewModel::removeAttachment,
-        onCycleThinkingLevel = viewModel::cycleThinkingLevel
+        onCycleThinkingLevel = viewModel::cycleThinkingLevel,
+        onOpenModelPicker = onOpenModelPicker
     )
 }
