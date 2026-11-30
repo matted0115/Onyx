@@ -169,6 +169,7 @@ fun OnyxApp(viewModel: ChatViewModel) {
                     onOpenImage = { lightboxPath = it },
                     onOpenVideo = { activeVideoPlayer = it },
                     onViewCode = { activeCodeViewer = it },
+                    onOpenModelPicker = { showModelSheet = true },
                     onOpenApiKeys = { showApiKeysSheet = true },
                     onShareText = shareText,
                     modifier = Modifier
@@ -288,6 +289,7 @@ private fun ChatFeedHost(
     onOpenImage: (String) -> Unit,
     onOpenVideo: (AttachmentItem) -> Unit,
     onViewCode: (MarkdownBlock.CodeBlock) -> Unit,
+    onOpenModelPicker: () -> Unit,
     onOpenApiKeys: () -> Unit,
     onShareText: (String) -> Unit,
     modifier: Modifier = Modifier
@@ -301,10 +303,10 @@ private fun ChatFeedHost(
     val liveStream = liveStreams[activeThreadId]
 
     val listState = rememberLazyListState()
+    val lastMessageId = messages.lastOrNull()?.id
 
-    // Scroll calmly ONLY when a new message is added or thread changes — never thrash scroll
-    // on every streamed token (which caused freezes during long code responses).
-    LaunchedEffect(activeThreadId, messages.size) {
+    // Scroll ONLY when a brand-new message ID is appended or thread switches — zero mid-stream jumps.
+    LaunchedEffect(activeThreadId, lastMessageId) {
         if (messages.isNotEmpty()) {
             listState.animateScrollToItem(messages.lastIndex)
         }
@@ -327,6 +329,7 @@ private fun ChatFeedHost(
                     }
                 },
                 onSelectCapability = viewModel::selectCapabilityDefault,
+                onOpenModelPicker = onOpenModelPicker,
                 onOpenApiKeys = onOpenApiKeys
             )
         } else {

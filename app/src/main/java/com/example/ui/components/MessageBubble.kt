@@ -1,8 +1,5 @@
 package com.example.ui.components
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -24,6 +21,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ContentCopy
@@ -39,6 +37,7 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -229,9 +228,6 @@ fun AssistantMessageItem(
     }
     val providerAccent = onyxColors.providerAccent(modelOption.provider)
 
-    // Zero-lag rendering strategy:
-    // 1. Long live streams render as lightweight raw text (no per-token regex/layout thrash).
-    // 2. Finished large responses parse Markdown blocks off the Main Thread on Dispatchers.Default.
     val useLightweightStreamView = isGenerating && effectiveAnswer.length > STREAM_PLAIN_THRESHOLD
 
     val parsedBlocks by produceState<List<MarkdownBlock>>(
@@ -304,11 +300,15 @@ fun AssistantMessageItem(
             }
         }
 
-        // Collapsible thought section when present
+        // Rock-steady thought panel:
+        // - Collapsed: fixed 1-line bar with word count (zero layout jumps while thinking).
+        // - Expanded: fixed bounded internal scrollable box (never bounces the outer LazyColumn!).
         if (effectiveThought.isNotBlank()) {
+            val approxWords = remember(effectiveThought.length) {
+                effectiveThought.count { it == ' ' || it == '\n' } + 1
+            }
             Surface(
-                onClick = { thoughtExpanded = !thoughtExpanded },
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(14.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                 border = BorderStroke(1.dp, onyxColors.hairlineSubtle),
                 modifier = Modifier
@@ -316,15 +316,19 @@ fun AssistantMessageItem(
                     .padding(bottom = 10.dp)
                     .testTag("thought_accordion")
             ) {
-                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
+                Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { thoughtExpanded = !thoughtExpanded }
+                            .padding(horizontal = 13.dp, vertical = 10.dp)
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
                         ) {
                             Box(
                                 modifier = Modifier
@@ -333,9 +337,15 @@ fun AssistantMessageItem(
                                     .background(onyxColors.thinkingAccent)
                             )
                             Text(
-                                text = if (isGenerating && effectiveAnswer.isBlank()) "Thinking…" else "Thought process",
+                                text = if (isGenerating && effectiveAnswer.isBlank()) {
+                                    "Thinking… · $approxWords words"
+                                } else {
+                                    "Thought process · $approxWords words"
+                                },
                                 style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                         Icon(
@@ -346,29 +356,33 @@ fun AssistantMessageItem(
                         )
                     }
 
-                    AnimatedVisibility(
-                        visible = thoughtExpanded,
-                        enter = expandVertically(),
-                        exit = shrinkVertically()
-                    ) {
-                        Text(
-                            text = effectiveThought,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
-                            modifier = Modifier.padding(top = 8.dp)
-                        )
+                    if (thoughtExpanded) {
+                        HorizontalDivider(color = onyxColors.hairlineSubtle, thickness = 1.dp)
+                        // Stable bounded scrollable viewport so streaming tokens never bounce the screen
+                        val thoughtScroll = rememberScrollState()
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 64.dp, max = 168.dp)
+                                .verticalScroll(thoughtScroll)
+                                .padding(horizontal = 13.dp, vertical = 10.dp)
+                        ) {
+                            Text(
+                                text = effectiveThought,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.84f)
+                            )
+                        }
                     }
                 }
             }
         }
 
-        // Status indicator while waiting for first token or media job progress
+        // Status indicator while waiting for first token or audio synthesis
         if (isGenerating && effectiveAnswer.isBlank() && effectiveThought.isBlank()) {
             val statusLabel = liveStatusNote.ifBlank {
                 when (modelOption.capability) {
-                    ModelCapability.IMAGE -> "Creating image…"
                     ModelCapability.AUDIO -> "Synthesizing audio…"
-                    ModelCapability.VIDEO -> "Rendering video…"
                     ModelCapability.CHAT -> "Thinking…"
                 }
             }
@@ -379,7 +393,7 @@ fun AssistantMessageItem(
             )
         }
 
-        // Generated media attachments (Images, Audio, Video)
+        // Generated / historical media attachments
         if (attachments.isNotEmpty()) {
             Column(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -455,7 +469,6 @@ fun AssistantMessageItem(
                 onDownloadCode = onDownloadCode
             )
         } else if (effectiveAnswer.isNotBlank()) {
-            // Brief frame while Dispatchers.Default finishes parsing large markdown
             Text(
                 text = effectiveAnswer.take(800),
                 style = MaterialTheme.typography.bodyLarge,

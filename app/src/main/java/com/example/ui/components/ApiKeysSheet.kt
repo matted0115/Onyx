@@ -156,7 +156,7 @@ fun ApiKeysSheet(
                 // 1. Gemini Card
                 SimpleKeyProviderCard(
                     title = "Gemini",
-                    helper = "Chat, Nano Banana Image, TTS & Omni Video · aistudio.google.com",
+                    helper = "Free-tier 3.8 Flash, 4 Hydrogen, Gemma 4, TTS · aistudio.google.com",
                     placeholder = "AIza...",
                     accent = onyxColors.geminiAccent,
                     savedKey = apiKeys.geminiApiKey,
@@ -168,7 +168,7 @@ fun ApiKeysSheet(
                 // 2. Sarvam AI Card
                 SimpleKeyProviderCard(
                     title = "Sarvam AI",
-                    helper = "Sarvam 105B, 30B, M & Bulbul v4 Voice · dashboard.sarvam.ai",
+                    helper = "Sarvam 105B, 105B Chat & Bulbul v4 Voice · dashboard.sarvam.ai",
                     placeholder = "sk_...",
                     accent = onyxColors.sarvamAccent,
                     savedKey = apiKeys.sarvamApiKey,

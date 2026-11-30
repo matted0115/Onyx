@@ -18,15 +18,15 @@ class ExampleUnitTest {
 
     @Test
     fun perModelThinkingTiersClampAndCycleAccurately() {
-        // Gemini 3.8 Flash supports Low, Medium, High, Max (xhigh) — no Off
-        val flash = AiModelOption.GEMINI_3_8_FLASH
-        assertEquals(4, flash.supportedThinkingLevels.size)
-        assertEquals(ThinkingLevelOption.LOW, flash.clampThinking(ThinkingLevelOption.OFF))
-        assertEquals(ThinkingLevelOption.XHIGH, flash.clampThinking(ThinkingLevelOption.XHIGH))
-        assertEquals(ThinkingLevelOption.MEDIUM, flash.nextThinking(ThinkingLevelOption.LOW))
-        assertEquals(ThinkingLevelOption.HIGH, flash.nextThinking(ThinkingLevelOption.MEDIUM))
-        assertEquals(ThinkingLevelOption.XHIGH, flash.nextThinking(ThinkingLevelOption.HIGH))
-        assertEquals(ThinkingLevelOption.LOW, flash.nextThinking(ThinkingLevelOption.XHIGH))
+        // Gemini 3.8 Flash & 4 Hydrogen support Low, Medium, High, Max (xhigh)
+        val hydrogen = AiModelOption.GEMINI_4_HYDROGEN
+        assertEquals(4, hydrogen.supportedThinkingLevels.size)
+        assertEquals(ThinkingLevelOption.LOW, hydrogen.clampThinking(ThinkingLevelOption.OFF))
+        assertEquals(ThinkingLevelOption.XHIGH, hydrogen.clampThinking(ThinkingLevelOption.XHIGH))
+        assertEquals(ThinkingLevelOption.MEDIUM, hydrogen.nextThinking(ThinkingLevelOption.LOW))
+        assertEquals(ThinkingLevelOption.HIGH, hydrogen.nextThinking(ThinkingLevelOption.MEDIUM))
+        assertEquals(ThinkingLevelOption.XHIGH, hydrogen.nextThinking(ThinkingLevelOption.HIGH))
+        assertEquals(ThinkingLevelOption.LOW, hydrogen.nextThinking(ThinkingLevelOption.XHIGH))
 
         // Gemini 3.5 Flash-Lite supports Low, Medium, High — clamps Max -> High
         val lite = AiModelOption.GEMINI_3_5_FLASH_LITE
@@ -39,26 +39,29 @@ class ExampleUnitTest {
         assertEquals(ThinkingLevelOption.OFF, sarvam.clampThinking(ThinkingLevelOption.OFF))
         assertEquals(ThinkingLevelOption.HIGH, sarvam.clampThinking(ThinkingLevelOption.XHIGH))
 
-        // Media models do not expose thinking tiers
-        assertFalse(AiModelOption.GEMINI_NANO_BANANA_2_1.supportsThinking)
-        assertFalse(AiModelOption.GEMINI_3_1_FLASH_TTS.supportsThinking)
-        assertFalse(AiModelOption.GEMINI_OMNI_1_2_VIDEO.supportsThinking)
+        // TTS models do not expose thinking tiers
+        assertFalse(AiModelOption.GEMINI_3_8_FLASH_TTS.supportsThinking)
+        assertFalse(AiModelOption.SARVAM_BULBUL_V4.supportsThinking)
     }
 
     @Test
-    fun modelCatalogCoversLatest2026ModelsAndMigratesLegacyIds() {
-        assertEquals(4, AiModelOption.entries.count { it.provider == ModelProvider.SARVAM })
-        assertEquals(7, AiModelOption.entries.count { it.provider == ModelProvider.GEMINI })
+    fun modelCatalogUsesVerifiedFreeTierGeminiAndActiveSarvamModels() {
+        assertEquals(6, AiModelOption.entries.count { it.provider == ModelProvider.GEMINI })
+        assertEquals(3, AiModelOption.entries.count { it.provider == ModelProvider.SARVAM })
         assertEquals(1, AiModelOption.entries.count { it.provider == ModelProvider.CUSTOM })
 
-        assertTrue(AiModelOption.entries.any { it.capability == ModelCapability.IMAGE })
+        // Verify removed 404 / paid-only models are no longer listed and migrate cleanly
+        assertFalse(AiModelOption.entries.any { it.modelId == "sarvam-30b" || it.modelId == "sarvam-m" })
+        assertFalse(AiModelOption.entries.any { it.modelId == "gemini-nano-banana-2.1" || it.modelId == "gemini-4-argon" })
+
+        assertTrue(AiModelOption.entries.any { it.capability == ModelCapability.CHAT })
         assertTrue(AiModelOption.entries.any { it.capability == ModelCapability.AUDIO })
-        assertTrue(AiModelOption.entries.any { it.capability == ModelCapability.VIDEO })
 
         assertEquals(AiModelOption.GEMINI_3_8_FLASH, AiModelOption.fromModelId("gemini-2.5-flash"))
-        assertEquals(AiModelOption.GEMINI_3_5_FLASH_LITE, AiModelOption.fromModelId("gemini-2.5-flash-lite"))
-        assertEquals(AiModelOption.GEMINI_4_ARGON, AiModelOption.fromModelId("gemini-2.5-pro"))
-        assertEquals(AiModelOption.GEMINI_OMNI_1_2_VIDEO, AiModelOption.fromModelId("veo-3.1-generate-preview"))
+        assertEquals(AiModelOption.GEMINI_4_HYDROGEN, AiModelOption.fromModelId("gemini-4-argon"))
+        assertEquals(AiModelOption.GEMINI_3_8_FLASH_TTS, AiModelOption.fromModelId("gemini-3.1-flash-tts-preview"))
+        assertEquals(AiModelOption.SARVAM_105B_CONVERSATIONS, AiModelOption.fromModelId("sarvam-30b"))
+        assertEquals(AiModelOption.SARVAM_105B_CONVERSATIONS, AiModelOption.fromModelId("sarvam-m"))
     }
 
     @Test

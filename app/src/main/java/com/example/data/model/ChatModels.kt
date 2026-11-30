@@ -11,17 +11,15 @@ enum class ModelProvider(val label: String) {
 }
 
 enum class ModelCapability(val label: String) {
-    CHAT("Chat"),
-    IMAGE("Image"),
-    AUDIO("Audio"),
-    VIDEO("Video")
+    CHAT("Chat & Code"),
+    AUDIO("Voice & TTS")
 }
 
 enum class ThinkingLevelOption(
     val key: String,
     val displayName: String,
     val shortLabel: String,
-    val apiValue: String? // null means thinking disabled (where supported)
+    val apiValue: String? // null disables reasoning on providers that allow it
 ) {
     OFF("off", "Off", "Off", null),
     LOW("low", "Low", "Low", "low"),
@@ -45,19 +43,25 @@ enum class AiModelOption(
     val modelId: String,
     val displayName: String,
     val shortName: String,
+    val tierBadge: String,
     val subtitle: String,
+    val bestFor: String,
+    val specChips: List<String>,
     val provider: ModelProvider,
     val capability: ModelCapability,
     val supportsImageInput: Boolean,
     val supportedThinkingLevels: List<ThinkingLevelOption>,
     val defaultThinkingLevel: ThinkingLevelOption
 ) {
-    // --- Latest 2026 Gemini Chat & Reasoning Models ---
+    // --- Verified Free-Tier Google AI Studio Chat & Reasoning Models ---
     GEMINI_3_8_FLASH(
         modelId = "gemini-3.8-flash",
         displayName = "Gemini 3.8 Flash",
         shortName = "3.8 Flash",
-        subtitle = "Flagship fast multimodal, coding & reasoning",
+        tierBadge = "Flagship Free",
+        subtitle = "Fast all-around model for writing, coding, vision & reasoning.",
+        bestFor = "Daily chat, debugging code, analyzing photos & long docs",
+        specChips = listOf("Free tier", "Vision", "Fast"),
         provider = ModelProvider.GEMINI,
         capability = ModelCapability.CHAT,
         supportsImageInput = true,
@@ -68,12 +72,34 @@ enum class AiModelOption(
             ThinkingLevelOption.XHIGH
         ),
         defaultThinkingLevel = ThinkingLevelOption.LOW
+    ),
+    GEMINI_4_HYDROGEN(
+        modelId = "gemini-4-hydrogen",
+        displayName = "Gemini 4 Hydrogen",
+        shortName = "4 Hydrogen",
+        tierBadge = "Deep Reasoning",
+        subtitle = "Next-gen 1M-context reasoning engine built for hard problems.",
+        bestFor = "Complex architecture, math, multi-file code & deep analysis",
+        specChips = listOf("Free tier", "1M context", "Vision"),
+        provider = ModelProvider.GEMINI,
+        capability = ModelCapability.CHAT,
+        supportsImageInput = true,
+        supportedThinkingLevels = listOf(
+            ThinkingLevelOption.LOW,
+            ThinkingLevelOption.MEDIUM,
+            ThinkingLevelOption.HIGH,
+            ThinkingLevelOption.XHIGH
+        ),
+        defaultThinkingLevel = ThinkingLevelOption.MEDIUM
     ),
     GEMINI_3_5_FLASH_LITE(
         modelId = "gemini-3.5-flash-lite",
         displayName = "Gemini 3.5 Flash-Lite",
         shortName = "3.5 Lite",
-        subtitle = "Ultra-fast, token-efficient everyday replies",
+        tierBadge = "Ultra-Fast",
+        subtitle = "Instant, lightweight answers with minimal latency and quota use.",
+        bestFor = "Quick lookups, summaries, edits & high-volume chats",
+        specChips = listOf("Free tier", "Low latency", "Vision"),
         provider = ModelProvider.GEMINI,
         capability = ModelCapability.CHAT,
         supportsImageInput = true,
@@ -84,45 +110,52 @@ enum class AiModelOption(
         ),
         defaultThinkingLevel = ThinkingLevelOption.LOW
     ),
-    GEMINI_4_ARGON(
-        modelId = "gemini-4-argon",
-        displayName = "Gemini 4 Argon",
-        shortName = "4 Argon",
-        subtitle = "Frontier deep reasoning for STEM & complex code",
+    GEMMA_4_31B(
+        modelId = "gemma-4-31b-it",
+        displayName = "Gemma 4 31B",
+        shortName = "Gemma 4 31B",
+        tierBadge = "Open Weights",
+        subtitle = "Google DeepMind's 31B open multimodal model with 256K context.",
+        bestFor = "Creative writing, open-model reasoning & photo understanding",
+        specChips = listOf("Free tier", "256K ctx", "Open 31B"),
         provider = ModelProvider.GEMINI,
         capability = ModelCapability.CHAT,
         supportsImageInput = true,
         supportedThinkingLevels = listOf(
             ThinkingLevelOption.LOW,
             ThinkingLevelOption.MEDIUM,
-            ThinkingLevelOption.HIGH,
-            ThinkingLevelOption.XHIGH
+            ThinkingLevelOption.HIGH
         ),
-        defaultThinkingLevel = ThinkingLevelOption.MEDIUM
+        defaultThinkingLevel = ThinkingLevelOption.LOW
+    ),
+    GEMINI_ROBOTICS_ER_2(
+        modelId = "gemini-robotics-er-2-preview",
+        displayName = "Gemini Robotics ER 2",
+        shortName = "Robotics ER 2",
+        tierBadge = "Spatial AI",
+        subtitle = "Embodied reasoning specialist for physical-world & spatial tasks.",
+        bestFor = "3D spatial layout, step-by-step physical planning & visual scenes",
+        specChips = listOf("Free tier", "Spatial", "Vision"),
+        provider = ModelProvider.GEMINI,
+        capability = ModelCapability.CHAT,
+        supportsImageInput = true,
+        supportedThinkingLevels = listOf(
+            ThinkingLevelOption.LOW,
+            ThinkingLevelOption.MEDIUM,
+            ThinkingLevelOption.HIGH
+        ),
+        defaultThinkingLevel = ThinkingLevelOption.LOW
     ),
 
-    // --- Sarvam AI Chat & Reasoning Models ---
+    // --- Active Sarvam AI Chat Models (Verified Live) ---
     SARVAM_105B(
         modelId = "sarvam-105b",
         displayName = "Sarvam 105B",
         shortName = "Sarvam 105B",
-        subtitle = "128K flagship reasoning & Indian multilingual",
-        provider = ModelProvider.SARVAM,
-        capability = ModelCapability.CHAT,
-        supportsImageInput = false,
-        supportedThinkingLevels = listOf(
-            ThinkingLevelOption.OFF,
-            ThinkingLevelOption.LOW,
-            ThinkingLevelOption.MEDIUM,
-            ThinkingLevelOption.HIGH
-        ),
-        defaultThinkingLevel = ThinkingLevelOption.MEDIUM
-    ),
-    SARVAM_30B(
-        modelId = "sarvam-30b",
-        displayName = "Sarvam 30B",
-        shortName = "Sarvam 30B",
-        subtitle = "Fast MoE coding & reasoning",
+        tierBadge = "Flagship Indic",
+        subtitle = "105B reasoning model excelling at Indian languages, English & code.",
+        bestFor = "Hindi/Tamil/Bengali/Indic reasoning, coding & deep Q&A",
+        specChips = listOf("105B", "10+ Indic + EN", "Reasoning"),
         provider = ModelProvider.SARVAM,
         capability = ModelCapability.CHAT,
         supportsImageInput = false,
@@ -134,11 +167,14 @@ enum class AiModelOption(
         ),
         defaultThinkingLevel = ThinkingLevelOption.LOW
     ),
-    SARVAM_M(
-        modelId = "sarvam-m",
-        displayName = "Sarvam M",
-        shortName = "Sarvam M",
-        subtitle = "Lightweight everyday multilingual chat",
+    SARVAM_105B_CONVERSATIONS(
+        modelId = "sarvam-105b-conversations",
+        displayName = "Sarvam 105B Chat",
+        shortName = "Sarvam Chat",
+        tierBadge = "Natural Flow",
+        subtitle = "Tuned for fluid, low-latency multilingual & Hinglish conversations.",
+        bestFor = "Fast everyday dialogue, natural translations & casual chats",
+        specChips = listOf("105B", "Low latency", "Conversational"),
         provider = ModelProvider.SARVAM,
         capability = ModelCapability.CHAT,
         supportsImageInput = false,
@@ -148,15 +184,18 @@ enum class AiModelOption(
             ThinkingLevelOption.MEDIUM,
             ThinkingLevelOption.HIGH
         ),
-        defaultThinkingLevel = ThinkingLevelOption.LOW
+        defaultThinkingLevel = ThinkingLevelOption.OFF
     ),
 
-    // --- Custom OpenAI-Compatible Chat ---
+    // --- Custom OpenAI-Compatible API ---
     CUSTOM_OPENAI(
         modelId = "custom-openai",
         displayName = "Custom API",
         shortName = "Custom",
-        subtitle = "OpenAI, OpenRouter, Groq, DeepSeek & more",
+        tierBadge = "BYOK",
+        subtitle = "Connect OpenAI, OpenRouter, Groq, DeepSeek or any HTTPS endpoint.",
+        bestFor = "Using your own provider endpoint and custom model ID",
+        specChips = listOf("HTTPS", "Streaming", "Any model"),
         provider = ModelProvider.CUSTOM,
         capability = ModelCapability.CHAT,
         supportsImageInput = true,
@@ -164,36 +203,15 @@ enum class AiModelOption(
         defaultThinkingLevel = ThinkingLevelOption.LOW
     ),
 
-    // --- Image Generation Models (2026) ---
-    GEMINI_NANO_BANANA_2_1(
-        modelId = "gemini-nano-banana-2.1",
-        displayName = "Nano Banana 2.1",
-        shortName = "Nano Banana 2.1",
-        subtitle = "Fast Gemini image creation & photo editing",
-        provider = ModelProvider.GEMINI,
-        capability = ModelCapability.IMAGE,
-        supportsImageInput = true,
-        supportedThinkingLevels = emptyList(),
-        defaultThinkingLevel = ThinkingLevelOption.LOW
-    ),
-    GEMINI_3_PRO_IMAGE(
-        modelId = "gemini-3-pro-image",
-        displayName = "Gemini 3 Pro Image",
-        shortName = "3 Pro Image",
-        subtitle = "Studio-grade image generation & sharp text",
-        provider = ModelProvider.GEMINI,
-        capability = ModelCapability.IMAGE,
-        supportsImageInput = true,
-        supportedThinkingLevels = emptyList(),
-        defaultThinkingLevel = ThinkingLevelOption.LOW
-    ),
-
-    // --- Audio / Speech Generation Models (2026) ---
-    GEMINI_3_1_FLASH_TTS(
-        modelId = "gemini-3.1-flash-tts-preview",
-        displayName = "Gemini 3.1 Flash TTS",
-        shortName = "3.1 Flash TTS",
-        subtitle = "Expressive natural speech in 70+ languages",
+    // --- Free-Tier & Active Voice / Text-to-Speech Models ---
+    GEMINI_3_8_FLASH_TTS(
+        modelId = "gemini-3.8-flash-tts",
+        displayName = "Gemini 3.8 Flash TTS",
+        shortName = "3.8 Flash TTS",
+        tierBadge = "Studio Voice",
+        subtitle = "Expressive, lifelike voice generation from any script or prompt.",
+        bestFor = "Narration, spoken replies, dramatic reads & saved WAV clips",
+        specChips = listOf("Free tier", "Expressive", "WAV Audio"),
         provider = ModelProvider.GEMINI,
         capability = ModelCapability.AUDIO,
         supportsImageInput = false,
@@ -204,23 +222,13 @@ enum class AiModelOption(
         modelId = "bulbul:v4-flash",
         displayName = "Sarvam Bulbul v4",
         shortName = "Bulbul v4",
-        subtitle = "Ultra-low latency Indian & English voice synthesis",
+        tierBadge = "Indic Voice",
+        subtitle = "Sub-250ms voice synthesis tailored for Indian languages & English.",
+        bestFor = "Hindi, Tamil, Telugu, Bengali & Indian-English speech clips",
+        specChips = listOf("Sub-250ms", "Indic + EN", "WAV Audio"),
         provider = ModelProvider.SARVAM,
         capability = ModelCapability.AUDIO,
         supportsImageInput = false,
-        supportedThinkingLevels = emptyList(),
-        defaultThinkingLevel = ThinkingLevelOption.LOW
-    ),
-
-    // --- Video Generation Model (2026) ---
-    GEMINI_OMNI_1_2_VIDEO(
-        modelId = "gemini-omni-1.2-flash",
-        displayName = "Gemini Omni 1.2 Video",
-        shortName = "Omni 1.2 Video",
-        subtitle = "720p cinematic video clips with native audio",
-        provider = ModelProvider.GEMINI,
-        capability = ModelCapability.VIDEO,
-        supportsImageInput = true,
         supportedThinkingLevels = emptyList(),
         defaultThinkingLevel = ThinkingLevelOption.LOW
     );
@@ -231,7 +239,6 @@ enum class AiModelOption(
     fun clampThinking(requested: ThinkingLevelOption): ThinkingLevelOption {
         if (supportedThinkingLevels.isEmpty()) return defaultThinkingLevel
         if (requested in supportedThinkingLevels) return requested
-        // Map gracefully to closest valid tier
         return when {
             requested == ThinkingLevelOption.OFF -> supportedThinkingLevels.first()
             requested == ThinkingLevelOption.XHIGH -> supportedThinkingLevels.last()
@@ -248,10 +255,13 @@ enum class AiModelOption(
     companion object {
         fun fromModelId(id: String, fallback: AiModelOption = GEMINI_3_8_FLASH): AiModelOption =
             when (id) {
-                "gemini-2.5-flash", "gemini-3-flash-preview" -> GEMINI_3_8_FLASH
+                "gemini-2.5-flash", "gemini-3-flash-preview",
+                "gemini-nano-banana-2.1", "gemini-3-pro-image",
+                "gemini-omni-1.2-flash", "veo-3.1-generate-preview" -> GEMINI_3_8_FLASH
+                "gemini-2.5-pro", "gemini-4-argon" -> GEMINI_4_HYDROGEN
                 "gemini-2.5-flash-lite" -> GEMINI_3_5_FLASH_LITE
-                "gemini-2.5-pro" -> GEMINI_4_ARGON
-                "veo-3.1-generate-preview", "veo-3.0-generate-001" -> GEMINI_OMNI_1_2_VIDEO
+                "gemini-3.1-flash-tts-preview" -> GEMINI_3_8_FLASH_TTS
+                "sarvam-30b", "sarvam-m" -> SARVAM_105B_CONVERSATIONS
                 else -> entries.firstOrNull { it.modelId == id } ?: fallback
             }
     }

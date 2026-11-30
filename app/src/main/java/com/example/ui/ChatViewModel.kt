@@ -120,13 +120,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 keys.isConfigured(ModelProvider.CUSTOM) -> AiModelOption.CUSTOM_OPENAI
                 else -> AiModelOption.GEMINI_3_8_FLASH
             }
-            ModelCapability.IMAGE -> AiModelOption.GEMINI_NANO_BANANA_2_1
             ModelCapability.AUDIO -> when {
-                keys.isConfigured(ModelProvider.GEMINI) -> AiModelOption.GEMINI_3_1_FLASH_TTS
+                keys.isConfigured(ModelProvider.GEMINI) -> AiModelOption.GEMINI_3_8_FLASH_TTS
                 keys.isConfigured(ModelProvider.SARVAM) -> AiModelOption.SARVAM_BULBUL_V4
-                else -> AiModelOption.GEMINI_3_1_FLASH_TTS
+                else -> AiModelOption.GEMINI_3_8_FLASH_TTS
             }
-            ModelCapability.VIDEO -> AiModelOption.GEMINI_OMNI_1_2_VIDEO
         }
         selectModel(target)
     }

@@ -37,9 +37,8 @@ import java.util.concurrent.ConcurrentHashMap
 private const val TAG = "GenerationCoordinator"
 private const val TIMEOUT_STANDARD_MS = 90_000L
 private const val TIMEOUT_DEEP_MS = 180_000L
-private const val TIMEOUT_VIDEO_MS = 240_000L
-private const val UI_EMIT_INTERVAL_MS = 90L
-private const val DB_FLUSH_INTERVAL_MS = 2_000L
+private const val UI_EMIT_INTERVAL_MS = 120L
+private const val DB_FLUSH_INTERVAL_MS = 4_000L
 
 private val PREVIEW_STRIP_REGEX = Regex("[#*`>\\n]+")
 private val WHITESPACE_REGEX = Regex("\\s+")
@@ -250,13 +249,16 @@ class GenerationCoordinator private constructor(private val appContext: Context)
             }
         }
 
+        // Strict throttle on BOTH thought chunks and answer chunks so Sarvam/Gemini thinking
+        // tokens never flood the UI thread or cause layout bouncing.
         val onDelta: (String, String) -> Unit = { thoughtChunk, answerChunk ->
             if (thoughtChunk.isNotEmpty() || answerChunk.isNotEmpty()) {
+                val firstToken = thoughtBuilder.isEmpty() && answerBuilder.isEmpty()
                 if (thoughtChunk.isNotEmpty()) thoughtBuilder.append(thoughtChunk)
                 if (answerChunk.isNotEmpty()) answerBuilder.append(answerChunk)
 
                 val now = System.currentTimeMillis()
-                if (now - lastUiEmitAt >= UI_EMIT_INTERVAL_MS || answerBuilder.length <= 20) {
+                if (firstToken || now - lastUiEmitAt >= UI_EMIT_INTERVAL_MS) {
                     lastUiEmitAt = now
                     val tht = thoughtBuilder.toString()
                     val ans = answerBuilder.toString()
@@ -289,12 +291,11 @@ class GenerationCoordinator private constructor(private val appContext: Context)
             if (history.isEmpty()) throw IllegalStateException("No prompt found.")
 
             val lastUserPrompt = history.lastOrNull { it.role == "user" }?.content.orEmpty()
-                .ifBlank { "Create something inspiring." }
+                .ifBlank { "Hello from Onyx." }
             val keys = apiKeyVault.config.value
             val effectiveThinking = settings.effectiveThinkingLevel
 
             val timeoutMs = when {
-                settings.model.capability == ModelCapability.VIDEO -> TIMEOUT_VIDEO_MS
                 effectiveThinking == ThinkingLevelOption.HIGH || effectiveThinking == ThinkingLevelOption.XHIGH -> TIMEOUT_DEEP_MS
                 else -> TIMEOUT_STANDARD_MS
             }
@@ -341,24 +342,6 @@ class GenerationCoordinator private constructor(private val appContext: Context)
                         }
                     }
 
-                    ModelCapability.IMAGE -> {
-                        val geminiTurns = buildGeminiTurns(history.takeLast(6))
-                        val result = GeminiRestClient.generateImage(
-                            apiKey = keys.geminiApiKey,
-                            modelId = settings.model.modelId,
-                            turns = geminiTurns,
-                            onStatus = ::updateStatusNote
-                        )
-                        generatedAttachment = mediaProcessor.saveGeneratedMedia(
-                            bytes = result.mediaBytes,
-                            type = AttachmentType.IMAGE,
-                            extension = result.extension,
-                            displayName = result.suggestedName,
-                            mimeType = result.mimeType
-                        )
-                        if (result.text.isNotBlank()) answerBuilder.append(result.text)
-                    }
-
                     ModelCapability.AUDIO -> {
                         val result = when (settings.model.provider) {
                             ModelProvider.SARVAM -> SarvamClient.generateAudio(
@@ -377,23 +360,6 @@ class GenerationCoordinator private constructor(private val appContext: Context)
                         generatedAttachment = mediaProcessor.saveGeneratedMedia(
                             bytes = result.mediaBytes,
                             type = AttachmentType.AUDIO,
-                            extension = result.extension,
-                            displayName = result.suggestedName,
-                            mimeType = result.mimeType
-                        )
-                        answerBuilder.append(result.text)
-                    }
-
-                    ModelCapability.VIDEO -> {
-                        val result = GeminiRestClient.generateVideo(
-                            apiKey = keys.geminiApiKey,
-                            modelId = settings.model.modelId,
-                            promptText = lastUserPrompt,
-                            onStatus = ::updateStatusNote
-                        )
-                        generatedAttachment = mediaProcessor.saveGeneratedMedia(
-                            bytes = result.mediaBytes,
-                            type = AttachmentType.VIDEO,
                             extension = result.extension,
                             displayName = result.suggestedName,
                             mimeType = result.mimeType
@@ -421,7 +387,7 @@ class GenerationCoordinator private constructor(private val appContext: Context)
                     else -> ""
                 }
                 val preview = safeAnswer.replace(PREVIEW_STRIP_REGEX, " ").trim().take(120)
-                    .ifBlank { generatedAttachment?.displayName ?: "Media generated" }
+                    .ifBlank { generatedAttachment?.displayName ?: "Audio generated" }
                 chatDao.updateMessageProgress(
                     messageId = assistantMessageId,
                     content = safeAnswer,

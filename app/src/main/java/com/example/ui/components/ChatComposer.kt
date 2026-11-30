@@ -29,7 +29,6 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Image
-import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Stop
@@ -88,9 +87,7 @@ fun ChatComposer(
 
     val canSend = draft.isNotBlank() || pendingAttachments.isNotEmpty()
     val placeholderText = when (settings.model.capability) {
-        ModelCapability.IMAGE -> "Describe an image to create…"
         ModelCapability.AUDIO -> "Type text to turn into speech…"
-        ModelCapability.VIDEO -> "Describe a video scene to render…"
         ModelCapability.CHAT -> stringResource(R.string.composer_placeholder)
     }
 
@@ -106,7 +103,7 @@ fun ChatComposer(
         Surface(
             shape = RoundedCornerShape(26.dp),
             color = MaterialTheme.colorScheme.surfaceContainer,
-            border = BorderStroke(1.dp, onyxColors.hairlineSubtle),
+            border = BorderStroke(1.dp, onyxColors.hairlineStrong.copy(alpha = 0.6f)),
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 760.dp)
@@ -277,9 +274,7 @@ fun ChatComposer(
                             ) {
                                 Icon(
                                     imageVector = when (cap) {
-                                        ModelCapability.IMAGE -> Icons.Outlined.Image
                                         ModelCapability.AUDIO -> Icons.Outlined.GraphicEq
-                                        ModelCapability.VIDEO -> Icons.Outlined.Movie
                                         ModelCapability.CHAT -> Icons.Outlined.AutoAwesome
                                     },
                                     contentDescription = null,
@@ -287,7 +282,7 @@ fun ChatComposer(
                                     modifier = Modifier.size(15.dp)
                                 )
                                 Text(
-                                    text = "${cap.label} mode",
+                                    text = cap.label,
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onBackground
                                 )

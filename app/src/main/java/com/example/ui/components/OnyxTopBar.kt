@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Menu
@@ -28,6 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -66,7 +66,7 @@ fun OnyxTopBar(
             .fillMaxWidth()
             .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding()
-            .padding(horizontal = 6.dp, vertical = 6.dp)
+            .padding(horizontal = 8.dp, vertical = 6.dp)
             .height(54.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
@@ -89,10 +89,10 @@ fun OnyxTopBar(
             onClick = onOpenModelPicker,
             shape = RoundedCornerShape(999.dp),
             color = MaterialTheme.colorScheme.surfaceContainer,
-            border = BorderStroke(1.dp, onyxColors.hairlineSubtle),
+            border = BorderStroke(1.dp, onyxColors.hairlineStrong.copy(alpha = 0.7f)),
             modifier = Modifier
                 .height(40.dp)
-                .widthIn(min = 128.dp, max = 224.dp)
+                .widthIn(min = 128.dp, max = 216.dp)
                 .testTag("model_selector_pill")
         ) {
             Row(
@@ -123,12 +123,15 @@ fun OnyxTopBar(
             }
         }
 
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
             Box(contentAlignment = Alignment.Center) {
                 IconButton(
                     onClick = onOpenApiKeys,
                     modifier = Modifier
-                        .size(48.dp)
+                        .size(44.dp)
                         .testTag("api_keys_button")
                 ) {
                     Icon(
@@ -139,13 +142,13 @@ fun OnyxTopBar(
                         } else {
                             onyxColors.thinkingAccent
                         },
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(19.dp)
                     )
                 }
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(top = 11.dp, end = 11.dp)
+                        .padding(top = 9.dp, end = 9.dp)
                         .size(7.dp)
                         .clip(CircleShape)
                         .background(
@@ -154,18 +157,28 @@ fun OnyxTopBar(
                 )
             }
 
+            // Prominent top-right New Chat button (sculpted surface + custom compose-plus icon)
             IconButton(
                 onClick = onNewChat,
                 modifier = Modifier
                     .size(48.dp)
                     .testTag("new_chat_button")
             ) {
-                Icon(
-                    imageVector = Icons.Outlined.Edit,
-                    contentDescription = stringResource(R.string.cd_new_chat),
-                    tint = MaterialTheme.colorScheme.onBackground,
-                    modifier = Modifier.size(20.dp)
-                )
+                Surface(
+                    shape = RoundedCornerShape(13.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, onyxColors.hairlineStrong),
+                    modifier = Modifier.size(38.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            painter = painterResource(id = R.drawable.ic_new_chat),
+                            contentDescription = stringResource(R.string.cd_new_chat),
+                            tint = MaterialTheme.colorScheme.onBackground,
+                            modifier = Modifier.size(21.dp)
+                        )
+                    }
+                }
             }
         }
     }

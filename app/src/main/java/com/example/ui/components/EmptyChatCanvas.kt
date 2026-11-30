@@ -22,9 +22,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.GraphicEq
-import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Key
-import androidx.compose.material.icons.outlined.Movie
+import androidx.compose.material.icons.rounded.KeyboardArrowRight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -40,7 +39,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.model.AiModelOption
@@ -52,23 +52,13 @@ import com.example.ui.theme.LocalOnyxColors
 private fun starterPromptsFor(capability: ModelCapability): List<String> = when (capability) {
     ModelCapability.CHAT -> listOf(
         "Write a clean Kotlin coroutine rate-limiter class",
-        "Explain quantum entanglement in simple everyday terms",
-        "Translate a warm greeting into Hindi, Tamil, and Bengali"
-    )
-    ModelCapability.IMAGE -> listOf(
-        "Minimalist obsidian monolith on a misty mountain ridge at dawn, 8k",
-        "Isometric cozy cyberpunk study room with rain on the glass",
-        "Editorial studio macro photography of a mechanical watch movement"
+        "Explain how transformers work in simple, clear terms",
+        "Translate a warm message into Hindi, Tamil, and Bengali"
     )
     ModelCapability.AUDIO -> listOf(
         "Welcome to Onyx. Everything is calm, clear, and ready to create.",
-        "Read a short two-sentence motivational quote in a warm studio voice.",
+        "Read a short motivational quote in a warm, natural studio voice.",
         "Namaste! Aaj hum ek nayi kahani shuru karte hain."
-    )
-    ModelCapability.VIDEO -> listOf(
-        "Slow cinematic drone shot gliding over glowing bioluminescent ocean waves at night",
-        "Time-lapse of golden clouds rolling across snow-capped Himalayan peaks",
-        "Macro slow-motion shot of coffee swirling in a clear glass cup"
     )
 }
 
@@ -78,20 +68,13 @@ fun EmptyChatCanvas(
     apiKeys: ApiKeysConfig,
     onSelectPrompt: (String) -> Unit,
     onSelectCapability: (ModelCapability) -> Unit,
+    onOpenModelPicker: () -> Unit,
     onOpenApiKeys: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val onyxColors = LocalOnyxColors.current
     val providerAccent = onyxColors.providerAccent(settings.model.provider)
     val isProviderConfigured = apiKeys.isConfigured(settings.model.provider)
-    val activeModelLabel = when {
-        settings.model == AiModelOption.CUSTOM_OPENAI ->
-            "${apiKeys.customProviderLabel} · ${apiKeys.customModelId}"
-        settings.model.supportsThinking ->
-            "${settings.model.displayName} · ${settings.effectiveThinkingLevel.displayName} thinking"
-        else ->
-            "${settings.model.displayName} · ${settings.model.capability.label}"
-    }
 
     Box(
         modifier = modifier
@@ -106,28 +89,28 @@ fun EmptyChatCanvas(
                 .widthIn(max = 440.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Subtle OLED ambient radial aura behind emblem
+            // Ambient OLED radial aura behind emblem
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .size(92.dp)
+                    .size(94.dp)
                     .drawBehind {
                         drawCircle(
                             brush = Brush.radialGradient(
                                 colors = listOf(
-                                    providerAccent.copy(alpha = 0.22f),
+                                    providerAccent.copy(alpha = 0.24f),
                                     Color.Transparent
                                 )
                             ),
-                            radius = size.minDimension * 0.65f
+                            radius = size.minDimension * 0.68f
                         )
                     }
             ) {
                 Surface(
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.surfaceContainer,
-                    border = BorderStroke(1.dp, providerAccent.copy(alpha = 0.45f)),
-                    modifier = Modifier.size(62.dp)
+                    border = BorderStroke(1.dp, providerAccent.copy(alpha = 0.5f)),
+                    modifier = Modifier.size(64.dp)
                 ) {
                     Image(
                         painter = painterResource(id = R.drawable.img_onyx_emblem),
@@ -140,7 +123,7 @@ fun EmptyChatCanvas(
                 }
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
             Text(
                 text = "Onyx",
@@ -148,29 +131,83 @@ fun EmptyChatCanvas(
                 color = MaterialTheme.colorScheme.onBackground
             )
 
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp)
+            // Tappable Active Model Overview Card — shows what your current model does at a glance
+            Surface(
+                onClick = onOpenModelPicker,
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, onyxColors.hairlineSubtle),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("empty_active_model_card")
             ) {
-                Box(
+                Row(
                     modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(providerAccent)
-                )
-                Text(
-                    text = activeModelLabel,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center
-                )
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(9.dp)
+                            .clip(CircleShape)
+                            .background(providerAccent)
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            Text(
+                                text = if (settings.model == AiModelOption.CUSTOM_OPENAI) {
+                                    apiKeys.customModelId.ifBlank { settings.model.displayName }
+                                } else {
+                                    settings.model.displayName
+                                },
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onBackground,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = onyxColors.providerContainer(settings.model.provider)
+                            ) {
+                                Text(
+                                    text = settings.model.tierBadge,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = providerAccent,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                        Text(
+                            text = settings.model.subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Rounded.KeyboardArrowRight,
+                        contentDescription = stringResource(R.string.cd_model_settings),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
 
-            Spacer(modifier = Modifier.height(20.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
-            // 1-tap Mode Switcher (Chat · Image · Audio · Video)
+            // 2-Mode Quick Switcher (Chat & Code · Voice & TTS)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -179,7 +216,7 @@ fun EmptyChatCanvas(
                     val selected = settings.model.capability == cap
                     Surface(
                         onClick = { onSelectCapability(cap) },
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(13.dp),
                         color = if (selected) {
                             MaterialTheme.colorScheme.surfaceContainerHighest
                         } else {
@@ -197,23 +234,21 @@ fun EmptyChatCanvas(
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.Center,
-                            modifier = Modifier.padding(horizontal = 4.dp)
+                            modifier = Modifier.padding(horizontal = 8.dp)
                         ) {
                             Icon(
                                 imageVector = when (cap) {
                                     ModelCapability.CHAT -> Icons.Outlined.AutoAwesome
-                                    ModelCapability.IMAGE -> Icons.Outlined.Image
                                     ModelCapability.AUDIO -> Icons.Outlined.GraphicEq
-                                    ModelCapability.VIDEO -> Icons.Outlined.Movie
                                 },
                                 contentDescription = null,
                                 tint = if (selected) providerAccent else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(15.dp)
+                                modifier = Modifier.size(16.dp)
                             )
-                            Spacer(modifier = Modifier.size(5.dp))
+                            Spacer(modifier = Modifier.size(6.dp))
                             Text(
                                 text = cap.label,
-                                style = MaterialTheme.typography.labelMedium,
+                                style = MaterialTheme.typography.labelLarge,
                                 color = if (selected) {
                                     MaterialTheme.colorScheme.onBackground
                                 } else {
@@ -269,7 +304,7 @@ fun EmptyChatCanvas(
                                 color = MaterialTheme.colorScheme.onBackground
                             )
                             Text(
-                                text = "Encrypted on this device. Works for Chat, Image, Audio & Video.",
+                                text = "Stored encrypted on your phone. Works with free-tier Gemini, Sarvam AI & custom keys.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -291,19 +326,35 @@ fun EmptyChatCanvas(
                     prompts.forEachIndexed { index, prompt ->
                         Surface(
                             onClick = { onSelectPrompt(prompt) },
-                            shape = RoundedCornerShape(16.dp),
+                            shape = RoundedCornerShape(15.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerLow,
                             border = BorderStroke(1.dp, onyxColors.hairlineSubtle),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("starter_prompt_$index")
                         ) {
-                            Text(
-                                text = prompt,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 13.dp)
-                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 15.dp, vertical = 13.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = prompt,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 8.dp)
+                                )
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
                         }
                     }
                 }
