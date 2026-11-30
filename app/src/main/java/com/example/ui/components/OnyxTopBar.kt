@@ -48,14 +48,14 @@ fun OnyxTopBar(
     modifier: Modifier = Modifier
 ) {
     val onyxColors = LocalOnyxColors.current
-    val providerColor = onyxColors.providerAccent(settings.model.provider)
-    val activeKeyReady = apiKeys.isConfigured(settings.model.provider)
-    val baseName = if (settings.model == AiModelOption.CUSTOM_OPENAI) {
-        apiKeys.customModelId.substringAfterLast('/').ifBlank { settings.model.shortName }
+    val providerColor = onyxColors.providerAccent(settings.effectiveProvider)
+    val activeKeyReady = apiKeys.isConfigured(settings.effectiveProvider)
+    val baseName = if (settings.activeCustomCloudflareModel == null && settings.model == AiModelOption.CUSTOM_OPENAI) {
+        apiKeys.customModelId.substringAfterLast('/').ifBlank { settings.effectiveShortName }
     } else {
-        settings.model.shortName
+        settings.effectiveShortName
     }
-    val pillLabel = if (settings.model.supportsThinking) {
+    val pillLabel = if (settings.effectiveSupportsThinking) {
         "$baseName · ${settings.effectiveThinkingLevel.shortLabel}"
     } else {
         baseName
@@ -89,10 +89,10 @@ fun OnyxTopBar(
             onClick = onOpenModelPicker,
             shape = RoundedCornerShape(999.dp),
             color = MaterialTheme.colorScheme.surfaceContainer,
-            border = BorderStroke(1.dp, onyxColors.hairlineStrong.copy(alpha = 0.7f)),
+            border = BorderStroke(1.dp, onyxColors.hairlineStrong.copy(alpha = 0.72f)),
             modifier = Modifier
                 .height(40.dp)
-                .widthIn(min = 128.dp, max = 216.dp)
+                .widthIn(min = 128.dp, max = 224.dp)
                 .testTag("model_selector_pill")
         ) {
             Row(

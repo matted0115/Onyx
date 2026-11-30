@@ -81,8 +81,11 @@ import com.example.data.model.AiModelOption
 import com.example.data.model.AttachmentItem
 import com.example.data.model.AttachmentJsonCodec
 import com.example.data.model.AttachmentType
+import com.example.data.model.CustomCloudflareModel
+import com.example.data.model.CustomCloudflareModelCatalog
 import com.example.data.model.LiveStreamState
 import com.example.data.model.MessageStatus
+import com.example.data.model.ModelProvider
 import com.example.data.model.ModelTask
 import com.example.data.model.ThinkingLevelOption
 import com.example.data.preferences.ApiKeysConfig
@@ -214,6 +217,7 @@ fun UserMessageItem(
 fun AssistantMessageItem(
     message: ChatMessageEntity,
     apiKeys: ApiKeysConfig,
+    customCloudflareModels: List<CustomCloudflareModel> = emptyList(),
     liveStream: LiveStreamState?,
     audioPlayback: AudioPlaybackState,
     onRegenerate: () -> Unit,
@@ -246,15 +250,28 @@ fun AssistantMessageItem(
         AttachmentJsonCodec.decode(message.attachmentsJson)
     }
 
+    val matchedBuiltIn = remember(message.modelId) {
+        AiModelOption.entries.firstOrNull { it.modelId == message.modelId }
+    }
+    val matchedCustomCf = remember(message.modelId, customCloudflareModels) {
+        customCloudflareModels.firstOrNull { it.modelId == message.modelId }
+    }
+    val isAdHocCloudflare = matchedBuiltIn == null &&
+        (matchedCustomCf != null || message.modelId.startsWith("@cf/") || message.modelId.startsWith("@hf/"))
+
     val modelOption = remember(message.modelId) {
         AiModelOption.fromModelId(message.modelId)
     }
-    val modelLabel = if (modelOption == AiModelOption.CUSTOM_OPENAI) {
-        apiKeys.customModelId.ifBlank { modelOption.displayName }
-    } else {
-        modelOption.displayName
+    val effectiveProvider = if (isAdHocCloudflare) ModelProvider.CLOUDFLARE else modelOption.provider
+    val effectiveTask = matchedCustomCf?.task ?: modelOption.task
+    val effectiveSupportsThinking = !isAdHocCloudflare && modelOption.supportsThinking
+    val modelLabel = when {
+        matchedCustomCf != null -> matchedCustomCf.displayName
+        isAdHocCloudflare -> CustomCloudflareModelCatalog.deriveDisplayName(message.modelId)
+        modelOption == AiModelOption.CUSTOM_OPENAI -> apiKeys.customModelId.ifBlank { modelOption.displayName }
+        else -> modelOption.displayName
     }
-    val providerAccent = onyxColors.providerAccent(modelOption.provider)
+    val providerAccent = onyxColors.providerAccent(effectiveProvider)
 
     // Seamless live Markdown state: retains last parsed document while parsing large updates
     // on Dispatchers.Default so formatted headings/bold/lists/links/code appear immediately
@@ -318,7 +335,7 @@ fun AssistantMessageItem(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false)
             )
-            if (modelOption.supportsThinking && message.thinkingLevel.isNotBlank() && message.thinkingLevel != "off") {
+            if (effectiveSupportsThinking && message.thinkingLevel.isNotBlank() && message.thinkingLevel != "off") {
                 val tier = ThinkingLevelOption.fromKey(message.thinkingLevel)
                 Text(
                     text = "· ${tier.shortLabel}",
@@ -418,7 +435,7 @@ fun AssistantMessageItem(
         // Status indicator while waiting for first token or media synthesis
         if (isGenerating && effectiveAnswer.isBlank() && effectiveThought.isBlank()) {
             val statusLabel = liveStatusNote.ifBlank {
-                when (modelOption.task) {
+                when (effectiveTask) {
                     ModelTask.TEXT_TO_IMAGE -> "Generating image…"
                     ModelTask.IMAGE_TO_IMAGE -> "Editing image…"
                     ModelTask.TEXT_TO_VIDEO -> "Generating video…"
@@ -503,8 +520,8 @@ fun AssistantMessageItem(
                 message.errorMessage.contains("token", ignoreCase = true) ||
                 message.errorMessage.contains("401") ||
                 message.errorMessage.contains("403")
-            val alternateModel = remember(modelOption, apiKeys) {
-                pickAlternateModel(modelOption, apiKeys)
+            val alternateModel = remember(effectiveProvider, apiKeys) {
+                pickAlternateModel(effectiveProvider, apiKeys)
             }
 
             Spacer(modifier = Modifier.height(8.dp))
@@ -947,12 +964,11 @@ private fun formatSize(bytes: Long): String = when {
     else -> "$bytes B"
 }
 
-private fun pickAlternateModel(current: AiModelOption, keys: ApiKeysConfig): AiModelOption? {
+private fun pickAlternateModel(currentProvider: ModelProvider, keys: ApiKeysConfig): AiModelOption? {
     val candidates = listOf(
         AiModelOption.GEMINI_3_8_FLASH,
         AiModelOption.SARVAM_105B,
-        AiModelOption.CF_GPT_6_2_SOL,
         AiModelOption.CUSTOM_OPENAI
-    ).filter { it.provider != current.provider }
+    ).filter { it.provider != currentProvider }
     return candidates.firstOrNull { keys.isConfigured(it.provider) }
 }

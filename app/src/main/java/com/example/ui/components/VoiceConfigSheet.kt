@@ -62,10 +62,10 @@ fun VoiceConfigSheet(
 ) {
     val onyxColors = LocalOnyxColors.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val accent = onyxColors.providerAccent(settings.model.provider)
+    val accent = onyxColors.providerAccent(settings.effectiveProvider)
 
-    val voices = remember(settings.model) { TtsCatalog.voicesFor(settings.model) }
-    val languages = remember(settings.model) { TtsCatalog.languagesFor(settings.model) }
+    val voices = remember(settings.effectiveModelId) { TtsCatalog.voicesFor(settings) }
+    val languages = remember(settings.effectiveModelId) { TtsCatalog.languagesFor(settings) }
 
     var langMode by remember(settings.ttsLanguageMode) { mutableStateOf(settings.ttsLanguageMode) }
     var selectedLang by remember(settings.ttsLanguageCode) { mutableStateOf(settings.ttsLanguageCode) }
@@ -212,7 +212,7 @@ fun VoiceConfigSheet(
                                         selectedLang = if (picked) "" else lang.code
                                     },
                                     shape = RoundedCornerShape(12.dp),
-                                    color = if (picked) onyxColors.providerContainer(settings.model.provider) else MaterialTheme.colorScheme.surfaceContainer,
+                                    color = if (picked) onyxColors.providerContainer(settings.effectiveProvider) else MaterialTheme.colorScheme.surfaceContainer,
                                     border = BorderStroke(
                                         1.dp,
                                         if (picked) accent.copy(alpha = 0.65f) else onyxColors.hairlineSubtle
@@ -241,7 +241,7 @@ fun VoiceConfigSheet(
 
                         VoiceChoiceRow(
                             label = "Model Default",
-                            detail = "Nothing pre-selected · Uses ${settings.model.shortName} default voice",
+                            detail = "Nothing pre-selected · Uses ${settings.effectiveShortName} default voice",
                             selected = selectedVoice.isBlank(),
                             accent = accent,
                             onClick = { selectedVoice = "" }
@@ -266,7 +266,7 @@ fun VoiceConfigSheet(
 }
 
 /**
- * Optional Target Language picker for Cloudflare M2M100 Translation model.
+ * Optional Target Language picker for Cloudflare M2M100 / custom Translation models.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -299,7 +299,7 @@ fun TranslationLanguageSheet(
                 color = MaterialTheme.colorScheme.onBackground
             )
             Text(
-                text = "Leave on Auto or pick a language for M2M100 translation. You can also write \"to French: Hello\".",
+                text = "Leave on Auto or pick a language for translation. You can also write \"to French: Hello\".",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

@@ -253,6 +253,9 @@ fun OnyxApp(viewModel: ChatViewModel) {
                 settings = settings,
                 apiKeys = apiKeys,
                 onSelectModel = viewModel::selectModel,
+                onSelectCustomCloudflareModel = viewModel::selectCustomCloudflareModel,
+                onAddCustomCloudflareModel = viewModel::addCustomCloudflareModel,
+                onRemoveCustomCloudflareModel = viewModel::removeCustomCloudflareModel,
                 onSelectThinkingLevel = viewModel::selectThinkingLevel,
                 onOpenVoiceConfig = {
                     showModelSheet = false
@@ -457,8 +460,8 @@ private fun ChatFeedHost(
                 settings = settings,
                 apiKeys = apiKeys,
                 onSelectPrompt = { prompt ->
-                    if (!apiKeys.isConfigured(settings.model.provider)) {
-                        viewModel.notify("Add your ${settings.model.provider.label} API key first")
+                    if (!apiKeys.isConfigured(settings.effectiveProvider)) {
+                        viewModel.notify("Add your ${settings.effectiveProvider.label} API key first")
                         onOpenApiKeys()
                     } else {
                         viewModel.sendMessage(prompt)
@@ -492,6 +495,7 @@ private fun ChatFeedHost(
                         AssistantMessageItem(
                             message = message,
                             apiKeys = apiKeys,
+                            customCloudflareModels = settings.customCloudflareModels,
                             liveStream = if (liveStream?.messageId == message.id) liveStream else null,
                             audioPlayback = audioPlayback,
                             onRegenerate = { viewModel.regenerateMessage(message.id) },
@@ -586,8 +590,8 @@ private fun ChatComposerHost(
         isGenerating = isGenerating,
         isRecordingVoice = isRecordingVoice,
         onSend = {
-            if (!apiKeys.isConfigured(settings.model.provider)) {
-                viewModel.notify("Add your ${settings.model.provider.label} credentials to send messages")
+            if (!apiKeys.isConfigured(settings.effectiveProvider)) {
+                viewModel.notify("Add your ${settings.effectiveProvider.label} credentials to send messages")
                 onOpenApiKeys()
             } else {
                 val text = draft

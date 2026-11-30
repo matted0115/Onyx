@@ -91,7 +91,7 @@ class GenerationCoordinator private constructor(private val appContext: Context)
                     ChatThreadEntity(
                         id = threadId,
                         title = title,
-                        modelId = settings.model.modelId,
+                        modelId = settings.effectiveModelId,
                         lastPreview = preview,
                         isGenerating = true,
                         createdAt = now,
@@ -102,7 +102,7 @@ class GenerationCoordinator private constructor(private val appContext: Context)
                 chatDao.updateThreadForSend(
                     threadId = threadId,
                     title = title,
-                    modelId = settings.model.modelId,
+                    modelId = settings.effectiveModelId,
                     isGenerating = true,
                     updatedAt = now,
                     lastPreview = preview
@@ -124,7 +124,7 @@ class GenerationCoordinator private constructor(private val appContext: Context)
                     role = "user",
                     content = promptText.trim(),
                     attachmentsJson = AttachmentJsonCodec.encode(attachments),
-                    modelId = settings.model.modelId,
+                    modelId = settings.effectiveModelId,
                     thinkingLevel = effectiveThinking.key,
                     status = MessageStatus.SENT.name,
                     timestamp = userTs
@@ -138,7 +138,7 @@ class GenerationCoordinator private constructor(private val appContext: Context)
                     role = "model",
                     content = "",
                     thoughtProcess = "",
-                    modelId = settings.model.modelId,
+                    modelId = settings.effectiveModelId,
                     thinkingLevel = effectiveThinking.key,
                     status = MessageStatus.GENERATING.name,
                     timestamp = assistantTs
@@ -148,7 +148,7 @@ class GenerationCoordinator private constructor(private val appContext: Context)
             executeGeneration(threadId, assistantMsgId, settings)
         }
 
-        registerJob(threadId, job, settings.model.shortName)
+        registerJob(threadId, job, settings.effectiveShortName)
     }
 
     /**
@@ -180,7 +180,7 @@ class GenerationCoordinator private constructor(private val appContext: Context)
                     role = "model",
                     content = "",
                     thoughtProcess = "",
-                    modelId = settings.model.modelId,
+                    modelId = settings.effectiveModelId,
                     thinkingLevel = effectiveThinking.key,
                     status = MessageStatus.GENERATING.name,
                     timestamp = maxOf(now, target.timestamp + 1L)
@@ -193,7 +193,7 @@ class GenerationCoordinator private constructor(private val appContext: Context)
             chatDao.updateThreadForSend(
                 threadId = threadId,
                 title = title,
-                modelId = settings.model.modelId,
+                modelId = settings.effectiveModelId,
                 isGenerating = true,
                 updatedAt = now,
                 lastPreview = cleaned.take(120)
@@ -202,7 +202,7 @@ class GenerationCoordinator private constructor(private val appContext: Context)
             executeGeneration(threadId, assistantMsgId, settings)
         }
 
-        registerJob(threadId, job, settings.model.shortName)
+        registerJob(threadId, job, settings.effectiveShortName)
     }
 
     /**
@@ -322,7 +322,7 @@ class GenerationCoordinator private constructor(private val appContext: Context)
             val now = System.currentTimeMillis()
             chatDao.updateMessageConfig(
                 messageId = targetAssistantMessageId,
-                modelId = settings.model.modelId,
+                modelId = settings.effectiveModelId,
                 thinkingLevel = effectiveThinking.key,
                 mediaResolution = ""
             )
@@ -339,7 +339,7 @@ class GenerationCoordinator private constructor(private val appContext: Context)
             executeGeneration(threadId, targetAssistantMessageId, settings)
         }
 
-        registerJob(threadId, job, settings.model.shortName)
+        registerJob(threadId, job, settings.effectiveShortName)
     }
 
     fun cancelGeneration(threadId: String) {
@@ -471,9 +471,12 @@ class GenerationCoordinator private constructor(private val appContext: Context)
             val lastUserAttachments = AttachmentJsonCodec.decode(lastUserMsg?.attachmentsJson)
             val keys = apiKeyVault.config.value
             val effectiveThinking = settings.effectiveThinkingLevel
+            val activeModelId = settings.effectiveModelId
+            val activeProvider = settings.effectiveProvider
+            val activeTask = settings.effectiveTask
 
             val timeoutMs = when {
-                settings.model.task in setOf(ModelTask.TEXT_TO_VIDEO, ModelTask.TEXT_TO_IMAGE, ModelTask.IMAGE_TO_IMAGE) ->
+                activeTask in setOf(ModelTask.TEXT_TO_VIDEO, ModelTask.TEXT_TO_IMAGE, ModelTask.IMAGE_TO_IMAGE) ->
                     TIMEOUT_MEDIA_MS
                 effectiveThinking == ThinkingLevelOption.HIGH || effectiveThinking == ThinkingLevelOption.XHIGH ->
                     TIMEOUT_DEEP_MS
@@ -483,14 +486,14 @@ class GenerationCoordinator private constructor(private val appContext: Context)
             var generatedAttachment: AttachmentItem? = null
 
             withTimeout(timeoutMs) {
-                when (settings.model.task) {
+                when (activeTask) {
                     ModelTask.CHAT -> {
-                        when (settings.model.provider) {
+                        when (activeProvider) {
                             ModelProvider.SARVAM -> {
                                 val sarvamMessages = buildSarvamMessages(history)
                                 SarvamClient.streamChat(
                                     apiKey = keys.sarvamApiKey,
-                                    modelId = settings.model.modelId,
+                                    modelId = activeModelId,
                                     messages = sarvamMessages,
                                     thinkingLevel = effectiveThinking,
                                     sessionAffinity = threadId,
@@ -502,9 +505,9 @@ class GenerationCoordinator private constructor(private val appContext: Context)
                                 val geminiTurns = buildGeminiTurns(history)
                                 GeminiRestClient.streamChat(
                                     apiKey = keys.geminiApiKey,
-                                    modelId = settings.model.modelId,
+                                    modelId = activeModelId,
                                     turns = geminiTurns,
-                                    thinkingLevel = if (settings.model.supportsThinking) effectiveThinking else null,
+                                    thinkingLevel = if (settings.effectiveSupportsThinking) effectiveThinking else null,
                                     onDelta = onDelta
                                 )
                             }
@@ -514,7 +517,7 @@ class GenerationCoordinator private constructor(private val appContext: Context)
                                 CloudflareAiClient.streamChat(
                                     accountId = keys.cloudflareAccountId,
                                     apiToken = keys.cloudflareApiToken,
-                                    modelId = settings.model.modelId,
+                                    modelId = activeModelId,
                                     messages = cfMessages,
                                     onDelta = onDelta
                                 )
@@ -535,25 +538,25 @@ class GenerationCoordinator private constructor(private val appContext: Context)
 
                     ModelTask.VISION -> {
                         val imageAtt = findLatestAttachment(history, AttachmentType.IMAGE)
-                            ?: throw IllegalStateException("Attach an image using + before asking Moondream to analyze it.")
+                            ?: throw IllegalStateException("Attach an image using + before asking the vision model to analyze it.")
                         val (bytes, mime) = mediaProcessor.encodeImageForGemini(imageAtt.localFilePath)
-                        val resultText = CloudflareAiClient.runImageToText(
+                        val (thoughtText, resultText) = CloudflareAiClient.runImageToText(
                             accountId = keys.cloudflareAccountId,
                             apiToken = keys.cloudflareApiToken,
-                            modelId = settings.model.modelId,
+                            modelId = activeModelId,
                             promptText = lastUserMsg?.content.orEmpty(),
                             imageBytes = bytes,
                             imageMime = mime,
                             onStatus = ::updateStatusNote
                         )
-                        onDelta("", resultText)
+                        onDelta(thoughtText, resultText)
                     }
 
                     ModelTask.TRANSLATION -> {
                         val translated = CloudflareAiClient.runTranslation(
                             accountId = keys.cloudflareAccountId,
                             apiToken = keys.cloudflareApiToken,
-                            modelId = settings.model.modelId,
+                            modelId = activeModelId,
                             promptText = lastUserPrompt,
                             targetLangOverride = settings.translationTargetLang,
                             onStatus = ::updateStatusNote
@@ -565,7 +568,7 @@ class GenerationCoordinator private constructor(private val appContext: Context)
                         val result = CloudflareAiClient.generateImage(
                             accountId = keys.cloudflareAccountId,
                             apiToken = keys.cloudflareApiToken,
-                            modelId = settings.model.modelId,
+                            modelId = activeModelId,
                             promptText = lastUserPrompt,
                             sourceImage = null,
                             onStatus = ::updateStatusNote
@@ -582,12 +585,12 @@ class GenerationCoordinator private constructor(private val appContext: Context)
 
                     ModelTask.IMAGE_TO_IMAGE -> {
                         val imageAtt = findLatestAttachment(history, AttachmentType.IMAGE)
-                            ?: throw IllegalStateException("Attach a source photo using + to edit with FLUX Fill Pro.")
+                            ?: throw IllegalStateException("Attach a source photo using + to edit with ${settings.effectiveDisplayName}.")
                         val sourceEncoded = mediaProcessor.encodeImageForGemini(imageAtt.localFilePath)
                         val result = CloudflareAiClient.generateImage(
                             accountId = keys.cloudflareAccountId,
                             apiToken = keys.cloudflareApiToken,
-                            modelId = settings.model.modelId,
+                            modelId = activeModelId,
                             promptText = lastUserPrompt,
                             sourceImage = sourceEncoded,
                             onStatus = ::updateStatusNote
@@ -609,7 +612,7 @@ class GenerationCoordinator private constructor(private val appContext: Context)
                         val result = CloudflareAiClient.generateVideo(
                             accountId = keys.cloudflareAccountId,
                             apiToken = keys.cloudflareApiToken,
-                            modelId = settings.model.modelId,
+                            modelId = activeModelId,
                             promptText = lastUserPrompt,
                             referenceImage = refEncoded,
                             onStatus = ::updateStatusNote
@@ -625,12 +628,12 @@ class GenerationCoordinator private constructor(private val appContext: Context)
                     }
 
                     ModelTask.TTS -> {
-                        val langLabel = TtsCatalog.languagesFor(settings.model)
+                        val langLabel = TtsCatalog.languagesFor(settings)
                             .firstOrNull { it.code == settings.ttsLanguageCode }?.label.orEmpty()
-                        val result = when (settings.model.provider) {
+                        val result = when (activeProvider) {
                             ModelProvider.SARVAM -> SarvamClient.generateAudio(
                                 apiKey = keys.sarvamApiKey,
-                                modelId = settings.model.modelId,
+                                modelId = activeModelId,
                                 promptText = lastUserPrompt,
                                 languageMode = settings.ttsLanguageMode,
                                 languageCode = settings.ttsLanguageCode,
@@ -640,7 +643,7 @@ class GenerationCoordinator private constructor(private val appContext: Context)
                             ModelProvider.CLOUDFLARE -> CloudflareAiClient.generateAudio(
                                 accountId = keys.cloudflareAccountId,
                                 apiToken = keys.cloudflareApiToken,
-                                modelId = settings.model.modelId,
+                                modelId = activeModelId,
                                 promptText = lastUserPrompt,
                                 languageMode = settings.ttsLanguageMode,
                                 languageCode = settings.ttsLanguageCode,
@@ -649,7 +652,7 @@ class GenerationCoordinator private constructor(private val appContext: Context)
                             )
                             else -> GeminiRestClient.generateAudio(
                                 apiKey = keys.geminiApiKey,
-                                modelId = settings.model.modelId,
+                                modelId = activeModelId,
                                 promptText = lastUserPrompt,
                                 languageMode = settings.ttsLanguageMode,
                                 languageLabel = langLabel,
@@ -674,7 +677,7 @@ class GenerationCoordinator private constructor(private val appContext: Context)
                         val transcript = CloudflareAiClient.transcribeAudio(
                             accountId = keys.cloudflareAccountId,
                             apiToken = keys.cloudflareApiToken,
-                            modelId = settings.model.modelId,
+                            modelId = activeModelId,
                             audioBytes = audioBytes,
                             audioMime = audioAtt.mimeType,
                             promptHint = lastUserMsg?.content.orEmpty(),

@@ -1,19 +1,25 @@
 package com.example
 
+import com.example.ai.CloudflareAiClient
 import com.example.data.export.CodeFileExporter
 import com.example.data.media.MediaProcessor
 import com.example.data.model.AiModelOption
 import com.example.data.model.ChatSettings
+import com.example.data.model.CustomCloudflareModel
+import com.example.data.model.CustomCloudflareModelCatalog
 import com.example.data.model.ModelCapability
 import com.example.data.model.ModelProvider
 import com.example.data.model.ModelTask
 import com.example.data.model.ThinkingLevelOption
 import com.example.data.model.TtsLanguageMode
 import com.example.data.preferences.ApiKeysConfig
+import com.example.ui.markdown.CalloutKind
 import com.example.ui.markdown.MarkdownBlock
+import com.example.ui.markdown.formatMathExpression
 import com.example.ui.markdown.isSafeWebUrl
 import com.example.ui.markdown.parseMarkdownBlocks
 import com.example.ui.markdown.parseMarkdownDocument
+import com.example.ui.markdown.stabilizeStreamingInline
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -23,7 +29,6 @@ class ExampleUnitTest {
 
     @Test
     fun perModelThinkingTiersClampAndCycleAccurately() {
-        // Gemini 3.8 Flash supports Low, Medium, High (verified: no minimal, no xhigh)
         val flash = AiModelOption.GEMINI_3_8_FLASH
         assertEquals(
             listOf(ThinkingLevelOption.LOW, ThinkingLevelOption.MEDIUM, ThinkingLevelOption.HIGH),
@@ -36,13 +41,11 @@ class ExampleUnitTest {
         assertEquals(ThinkingLevelOption.HIGH, flash.nextThinking(ThinkingLevelOption.MEDIUM))
         assertEquals(ThinkingLevelOption.LOW, flash.nextThinking(ThinkingLevelOption.HIGH))
 
-        // Gemini 4 Hydrogen supports Low, Medium, High, Max (xhigh)
         val hydrogen = AiModelOption.GEMINI_4_HYDROGEN
         assertEquals(4, hydrogen.supportedThinkingLevels.size)
         assertEquals(ThinkingLevelOption.LOW, hydrogen.clampThinking(ThinkingLevelOption.OFF))
         assertEquals(ThinkingLevelOption.XHIGH, hydrogen.clampThinking(ThinkingLevelOption.XHIGH))
 
-        // Gemini 3.5 Flash-Lite, Gemma 4 31B, Robotics ER 2 support Minimal, Low, Medium, High
         val lite = AiModelOption.GEMINI_3_5_FLASH_LITE
         assertEquals(
             listOf(
@@ -56,43 +59,36 @@ class ExampleUnitTest {
         assertEquals(ThinkingLevelOption.MINIMAL, lite.clampThinking(ThinkingLevelOption.OFF))
         assertEquals(ThinkingLevelOption.HIGH, lite.clampThinking(ThinkingLevelOption.XHIGH))
 
-        // Sarvam 105B supports Off, Low, Medium, High
         val sarvam = AiModelOption.SARVAM_105B
         assertEquals(4, sarvam.supportedThinkingLevels.size)
         assertEquals(ThinkingLevelOption.OFF, sarvam.clampThinking(ThinkingLevelOption.OFF))
         assertEquals(ThinkingLevelOption.HIGH, sarvam.clampThinking(ThinkingLevelOption.XHIGH))
 
-        // TTS & Cloudflare models do not expose thinking tiers
         assertFalse(AiModelOption.GEMINI_3_8_FLASH_TTS.supportsThinking)
         assertFalse(AiModelOption.SARVAM_BULBUL_V4.supportsThinking)
-        assertFalse(AiModelOption.CF_GPT_6_2_SOL.supportsThinking)
         assertFalse(AiModelOption.CF_SEEDREAM_5_5.supportsThinking)
+        assertFalse(AiModelOption.CF_M2M100_1_2B.supportsThinking)
     }
 
     @Test
-    fun modelCatalogContainsAllVerifiedGeminiSarvamAndCloudflareModels() {
+    fun modelCatalogRemovesPaidBillingModelsAndMigratesSafely() {
         assertEquals(6, AiModelOption.entries.count { it.provider == ModelProvider.GEMINI })
         assertEquals(3, AiModelOption.entries.count { it.provider == ModelProvider.SARVAM })
-        assertEquals(19, AiModelOption.entries.count { it.provider == ModelProvider.CLOUDFLARE })
+        assertEquals(15, AiModelOption.entries.count { it.provider == ModelProvider.CLOUDFLARE })
         assertEquals(1, AiModelOption.entries.count { it.provider == ModelProvider.CUSTOM })
-        assertEquals(29, AiModelOption.entries.size)
+        assertEquals(25, AiModelOption.entries.size)
 
-        // Verify all 19 Cloudflare Workers AI model IDs exist
         val expectedCloudflareIds = setOf(
             "@cf/moondream/moondream3.1-9B-A2B",
+            "@cf/meta/m2m100-1.2b",
             "bytedance/seedream-5.5",
             "klingai/kling-v4-image",
             "openai/gpt-image-2.6-sunburst",
             "google/nano-banana-2.1",
+            "black-forest-labs/flux-fill-pro",
             "bytedance/seedance-1.5-pro",
             "google/gemini-omni-1.2-flash",
             "kwaivgi/kling-v2.6",
-            "black-forest-labs/flux-fill-pro",
-            "@cf/meta/m2m100-1.2b",
-            "openai/gpt-6.2-sol",
-            "@cf/cloudflare/clairic-flash",
-            "meta/muse-ember-1.0",
-            "anthropic/claude-fable-5.2",
             "minimax/speech-2.6-turbo",
             "elevenlabs/eleven-v3",
             "elevenlabs/scribe-v3",
@@ -105,7 +101,12 @@ class ExampleUnitTest {
             .toSet()
         assertEquals(expectedCloudflareIds, actualCloudflareIds)
 
-        // Verify all 4 capabilities & key tasks are represented
+        // Removed paid-credit chat models migrate cleanly to Gemini 3.8 Flash
+        assertEquals(AiModelOption.GEMINI_3_8_FLASH, AiModelOption.fromModelId("openai/gpt-6.2-sol"))
+        assertEquals(AiModelOption.GEMINI_3_8_FLASH, AiModelOption.fromModelId("anthropic/claude-fable-5.2"))
+        assertEquals(AiModelOption.GEMINI_3_8_FLASH, AiModelOption.fromModelId("@cf/cloudflare/clairic-flash"))
+        assertEquals(AiModelOption.GEMINI_3_8_FLASH, AiModelOption.fromModelId("meta/muse-ember-1.0"))
+
         assertTrue(AiModelOption.entries.any { it.capability == ModelCapability.CHAT })
         assertTrue(AiModelOption.entries.any { it.capability == ModelCapability.IMAGE })
         assertTrue(AiModelOption.entries.any { it.capability == ModelCapability.VIDEO })
@@ -114,12 +115,49 @@ class ExampleUnitTest {
         assertTrue(AiModelOption.entries.any { it.task == ModelTask.TRANSLATION })
         assertTrue(AiModelOption.entries.any { it.task == ModelTask.IMAGE_TO_IMAGE })
 
-        // Verify default TTS settings leave language & voice optional (unselected)
         val defaults = ChatSettings()
         assertEquals(TtsLanguageMode.AUTO, defaults.ttsLanguageMode)
         assertEquals("", defaults.ttsLanguageCode)
         assertEquals("", defaults.ttsVoiceId)
         assertFalse(defaults.hasCustomTtsSelection)
+    }
+
+    @Test
+    fun customCloudflareModelValidationCodecAndRoutingWorkCorrectly() {
+        assertTrue(CustomCloudflareModelCatalog.isValidModelId("@cf/meta/llama-3.3-70b-instruct-fp8-fast"))
+        assertTrue(CustomCloudflareModelCatalog.isValidModelId("@hf/thebloke/mistral-7b-instruct-v0.1-awq"))
+        assertTrue(CustomCloudflareModelCatalog.isValidModelId("bytedance/seedream-5.5"))
+
+        // Block path traversal, query injection, spaces, or empty values
+        assertFalse(CustomCloudflareModelCatalog.isValidModelId(""))
+        assertFalse(CustomCloudflareModelCatalog.isValidModelId("../secret/model"))
+        assertFalse(CustomCloudflareModelCatalog.isValidModelId("@cf/meta/llama?key=1"))
+        assertFalse(CustomCloudflareModelCatalog.isValidModelId("@cf/meta/llama#frag"))
+        assertFalse(CustomCloudflareModelCatalog.isValidModelId("@cf/meta/llama 3"))
+        assertFalse(CustomCloudflareModelCatalog.isValidModelId("@cf//meta/llama"))
+
+        assertTrue(CloudflareAiClient.isNativeWorkersAiModel("@cf/meta/m2m100-1.2b"))
+        assertTrue(CloudflareAiClient.isNativeWorkersAiModel("@cf/moondream/moondream3.1-9B-A2B"))
+        assertTrue(CloudflareAiClient.isNativeWorkersAiModel("@hf/google/gemma-7b-it"))
+        assertFalse(CloudflareAiClient.isNativeWorkersAiModel("bytedance/seedream-5.5"))
+        assertFalse(CloudflareAiClient.isNativeWorkersAiModel("openai/gpt-image-2.6-sunburst"))
+        assertFalse(CloudflareAiClient.isNativeWorkersAiModel("elevenlabs/eleven-v3"))
+
+        assertEquals("Llama 3.3 70B Instruct FP8 Fast", CustomCloudflareModelCatalog.deriveDisplayName("@cf/meta/llama-3.3-70b-instruct-fp8-fast"))
+
+        val sample = listOf(
+            CustomCloudflareModel("@cf/qwen/qwq-32b", "Qwen QwQ 32B", ModelTask.CHAT),
+            CustomCloudflareModel("@cf/black-forest-labs/flux-1-schnell", "FLUX.1 Schnell", ModelTask.TEXT_TO_IMAGE)
+        )
+        val settings = ChatSettings(
+            customCloudflareModels = sample,
+            activeCustomCloudflareModelId = "@cf/qwen/qwq-32b"
+        )
+        assertEquals("@cf/qwen/qwq-32b", settings.effectiveModelId)
+        assertEquals("Qwen QwQ 32B", settings.effectiveDisplayName)
+        assertEquals(ModelProvider.CLOUDFLARE, settings.effectiveProvider)
+        assertEquals(ModelTask.CHAT, settings.effectiveTask)
+        assertFalse(settings.effectiveSupportsThinking)
     }
 
     @Test
@@ -162,6 +200,45 @@ class ExampleUnitTest {
         assertTrue(urls.contains("https://developer.android.com/compose"))
         assertTrue(urls.contains("https://en.wikipedia.org/wiki/Kotlin_(programming_language)"))
         assertFalse(urls.any { it.startsWith("javascript:") })
+    }
+
+    @Test
+    fun markdownParsesMathCalloutsNestedListsAndStabilizesStreaming() {
+        val md = """
+            > [!TIP]
+            > Use native `@cf/` models for free daily neurons.
+
+            $$
+            E = m c^2 + \frac{1}{2} \alpha
+            $$
+
+            - Parent item
+              - Nested child item
+                - Deep child item
+        """.trimIndent()
+
+        val blocks = parseMarkdownBlocks(md)
+        assertEquals(3, blocks.size)
+
+        val callout = blocks[0] as MarkdownBlock.Blockquote
+        assertEquals(CalloutKind.TIP, callout.kind)
+        assertTrue(callout.text.contains("native"))
+
+        val math = blocks[1] as MarkdownBlock.MathBlock
+        val formatted = formatMathExpression(math.expression)
+        assertTrue(formatted.contains("c²"))
+        assertTrue(formatted.contains("1/2"))
+        assertTrue(formatted.contains("α"))
+
+        val list = blocks[2] as MarkdownBlock.BulletList
+        assertEquals(3, list.items.size)
+        assertEquals(0, list.items[0].indentLevel)
+        assertEquals(1, list.items[1].indentLevel)
+        assertEquals(2, list.items[2].indentLevel)
+
+        // Streaming inline delimiter stabilizer closes partial bold/code gracefully
+        assertEquals("Working on **streaming**", stabilizeStreamingInline("Working on **streaming"))
+        assertEquals("Run `gradle`", stabilizeStreamingInline("Run `gradle"))
     }
 
     @Test

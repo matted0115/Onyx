@@ -35,6 +35,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
@@ -104,12 +105,21 @@ fun EmptyChatCanvas(
     modifier: Modifier = Modifier
 ) {
     val onyxColors = LocalOnyxColors.current
-    val providerAccent = onyxColors.providerAccent(settings.model.provider)
-    val isProviderConfigured = apiKeys.isConfigured(settings.model.provider)
+    val providerAccent = onyxColors.providerAccent(settings.effectiveProvider)
+    val isProviderConfigured = apiKeys.isConfigured(settings.effectiveProvider)
 
     Box(
         modifier = modifier
             .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        providerAccent.copy(alpha = 0.055f),
+                        Color.Transparent,
+                        Color.Transparent
+                    )
+                )
+            )
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp, vertical = 20.dp),
         contentAlignment = Alignment.Center
@@ -120,7 +130,7 @@ fun EmptyChatCanvas(
                 .widthIn(max = 460.dp),
             horizontalAlignment = Alignment.Start
         ) {
-            // Quiet editorial header — refined monogram + wordmark (zero generic glow)
+            // Quiet editorial header — refined monogram + wordmark
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -148,7 +158,7 @@ fun EmptyChatCanvas(
                         color = MaterialTheme.colorScheme.onBackground
                     )
                     Text(
-                        text = when (settings.model.task) {
+                        text = when (settings.effectiveTask) {
                             ModelTask.CHAT -> "Multi-turn reasoning & code workspace"
                             ModelTask.VISION -> "Image understanding & visual Q&A"
                             ModelTask.TRANSLATION -> "Direct multilingual translation"
@@ -178,7 +188,7 @@ fun EmptyChatCanvas(
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     ModelCapability.entries.forEach { cap ->
-                        val selected = settings.model.capability == cap
+                        val selected = settings.effectiveCapability == cap
                         Surface(
                             onClick = { onSelectCapability(cap) },
                             shape = RoundedCornerShape(11.dp),
@@ -266,10 +276,10 @@ fun EmptyChatCanvas(
                             horizontalArrangement = Arrangement.spacedBy(7.dp)
                         ) {
                             Text(
-                                text = if (settings.model == AiModelOption.CUSTOM_OPENAI) {
-                                    apiKeys.customModelId.ifBlank { settings.model.displayName }
+                                text = if (settings.activeCustomCloudflareModel == null && settings.model == AiModelOption.CUSTOM_OPENAI) {
+                                    apiKeys.customModelId.ifBlank { settings.effectiveDisplayName }
                                 } else {
-                                    settings.model.displayName
+                                    settings.effectiveDisplayName
                                 },
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                                 color = MaterialTheme.colorScheme.onBackground,
@@ -279,10 +289,10 @@ fun EmptyChatCanvas(
                             )
                             Surface(
                                 shape = RoundedCornerShape(6.dp),
-                                color = onyxColors.providerContainer(settings.model.provider)
+                                color = onyxColors.providerContainer(settings.effectiveProvider)
                             ) {
                                 Text(
-                                    text = settings.model.tierBadge,
+                                    text = settings.effectiveTierBadge,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = providerAccent,
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
@@ -290,7 +300,7 @@ fun EmptyChatCanvas(
                             }
                         }
                         Text(
-                            text = settings.model.subtitle,
+                            text = settings.effectiveSubtitle,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 2,
@@ -329,7 +339,7 @@ fun EmptyChatCanvas(
                             modifier = Modifier
                                 .size(38.dp)
                                 .clip(CircleShape)
-                                .background(onyxColors.providerContainer(settings.model.provider)),
+                                .background(onyxColors.providerContainer(settings.effectiveProvider)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
@@ -344,12 +354,12 @@ fun EmptyChatCanvas(
                             verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             Text(
-                                text = "Connect ${settings.model.provider.label}",
+                                text = "Connect ${settings.effectiveProvider.label}",
                                 style = MaterialTheme.typography.titleSmall,
                                 color = MaterialTheme.colorScheme.onBackground
                             )
                             Text(
-                                text = "Encrypted on-device with Android Keystore. Add your key to start using ${settings.model.shortName}.",
+                                text = "Encrypted on-device with Android Keystore. Add your key to start using ${settings.effectiveShortName}.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -363,8 +373,8 @@ fun EmptyChatCanvas(
                     }
                 }
             } else {
-                val prompts = starterPromptsFor(settings.model.task)
-                val isSttGuide = settings.model.task == ModelTask.STT
+                val prompts = starterPromptsFor(settings.effectiveTask)
+                val isSttGuide = settings.effectiveTask == ModelTask.STT
                 Text(
                     text = if (isSttGuide) "HOW TO TRANSCRIBE" else "TRY ASKING",
                     style = MaterialTheme.typography.labelSmall,

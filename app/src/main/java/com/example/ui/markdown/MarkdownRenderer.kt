@@ -5,7 +5,6 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -63,6 +62,7 @@ import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withLink
@@ -85,6 +85,21 @@ data class MarkdownLink(
     val url: String,
     val host: String
 )
+
+@Immutable
+data class MarkdownListItem(
+    val text: String,
+    val indentLevel: Int = 0,
+    val number: Int? = null
+)
+
+enum class CalloutKind(val badge: String) {
+    QUOTE(""),
+    NOTE("NOTE"),
+    TIP("TIP"),
+    IMPORTANT("IMPORTANT"),
+    WARNING("WARNING")
+}
 
 @Immutable
 data class ParsedMarkdownDocument(
@@ -112,13 +127,19 @@ sealed interface MarkdownBlock {
     ) : MarkdownBlock
 
     @Immutable
-    data class BulletList(val items: List<String>) : MarkdownBlock
+    data class MathBlock(val expression: String) : MarkdownBlock
 
     @Immutable
-    data class OrderedList(val items: List<Pair<Int, String>>) : MarkdownBlock
+    data class BulletList(val items: List<MarkdownListItem>) : MarkdownBlock
 
     @Immutable
-    data class Blockquote(val text: String) : MarkdownBlock
+    data class OrderedList(val items: List<MarkdownListItem>) : MarkdownBlock
+
+    @Immutable
+    data class Blockquote(
+        val text: String,
+        val kind: CalloutKind = CalloutKind.QUOTE
+    ) : MarkdownBlock
 
     @Immutable
     data class Table(val headers: List<String>, val rows: List<List<String>>) : MarkdownBlock
@@ -129,15 +150,22 @@ sealed interface MarkdownBlock {
 
 private val HEADING_REGEX = Regex("""^(#{1,6})\s+(.+)$""")
 private val BULLET_TRIMMED_REGEX = Regex("""^[-*+•]\s+.+""")
-private val BULLET_RAW_REGEX = Regex("""^\s*[-*+•]\s+.+""")
-private val BULLET_PREFIX_REGEX = Regex("""^[-*+•]\s+""")
+private val BULLET_RAW_REGEX = Regex("""^(\s*)[-•*+]\s+(.+)$""")
 private val ORDERED_TRIMMED_REGEX = Regex("""^\d+[.)]\s+.+""")
-private val ORDERED_RAW_REGEX = Regex("""^\s*\d+[.)]\s+.+""")
-private val ORDERED_CAPTURE_REGEX = Regex("""^(\d+)[.)]\s+(.+)$""")
+private val ORDERED_RAW_REGEX = Regex("""^(\s*)(\d+)[.)]\s+(.+)$""")
 private val REF_DEF_REGEX = Regex("""^\[([^\]]+)\]:\s*<?(https?://[^\s>]+)>?(?:\s+["'(][^"')]+["')])?\s*$""")
+private val CALLOUT_PREFIX_REGEX = Regex("""^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*""", RegexOption.IGNORE_CASE)
 
+// Group indices:
+// 1: full match
+// 2: [label](url) label, 3: url
+// 4: [label][ref] label, 5: ref
+// 6: <https://...>
+// 7: bare https://...
+// 8: \(...\) inline latex
+// 9: $...$ inline latex
 private val INLINE_TOKEN_REGEX = Regex(
-    """(`[^`\n]+`|\*\*\*[^*\n]+\*\*\*|\*\*[^*\n]+\*\*|__[^_\n]+__|~~[^~\n]+~~|\*[^*\n]+\*|(?<!\w)_[^_\n]+_(?!\w)|\[([^\]]+)\]\((https?://(?:[^()\s]+|\([^()\s]*\))+)\)|\[([^\]]+)\]\[([^\]]*)\]|<(https?://[^>\s]+)>|(https?://[^\s<>\]]+))"""
+    """(`[^`\n]+`|\*\*\*[^*\n]+\*\*\*|\*\*[^*\n]+\*\*|__[^_\n]+__|~~[^~\n]+~~|\*[^*\n]+\*|(?<!\w)_[^_\n]+_(?!\w)|\[([^\]]+)\]\((https?://(?:[^()\s]+|\([^()\s]*\))+)\)|\[([^\]]+)\]\[([^\]]*)\]|<(https?://[^>\s]+)>|(https?://[^\s<>\]]+)|\\\((.+?)\\\)|(?<!\$)\$([^$\n]+?)\$(?!\$))"""
 )
 
 fun isSafeWebUrl(raw: String): Boolean {
@@ -175,6 +203,108 @@ private fun extractHost(url: String): String {
         val uri = Uri.parse(url)
         uri.host?.removePrefix("www.")?.takeIf { it.isNotBlank() }
     }.getOrNull() ?: url.removePrefix("https://").removePrefix("http://").substringBefore('/').removePrefix("www.")
+}
+
+/**
+ * Formats LaTeX math expressions into crisp typographic Unicode notation for native Compose rendering.
+ */
+fun formatMathExpression(raw: String): String {
+    var out = raw.trim()
+    if (out.isEmpty()) return ""
+
+    // Unwrap \text{...}, \mathrm{...}, \mathbf{...}
+    out = Regex("""\\(?:text|mathrm|mathbf|mathit|operatorname)\{([^{}]*)\}""").replace(out) { it.groupValues[1] }
+    // Convert \frac{a}{b} -> (a) / (b) or a/b
+    var guard = 0
+    val fracRegex = Regex("""\\d?frac\{([^{}]+)\}\{([^{}]+)\}""")
+    while (fracRegex.containsMatchIn(out) && guard++ < 6) {
+        out = fracRegex.replace(out) { m ->
+            val num = m.groupValues[1].trim()
+            val den = m.groupValues[2].trim()
+            val nStr = if (num.length <= 2 && ' ' !in num) num else "($num)"
+            val dStr = if (den.length <= 2 && ' ' !in den) den else "($den)"
+            "$nStr/$dStr"
+        }
+    }
+    // \sqrt{x} -> √(x) or √x
+    out = Regex("""\\sqrt\{([^{}]+)\}""").replace(out) { m ->
+        val inner = m.groupValues[1].trim()
+        if (inner.length <= 2) "√$inner" else "√($inner)"
+    }
+
+    val symbols = listOf(
+        "\\alpha" to "α", "\\beta" to "β", "\\gamma" to "γ", "\\delta" to "δ",
+        "\\epsilon" to "ε", "\\varepsilon" to "ε", "\\theta" to "θ", "\\lambda" to "λ",
+        "\\mu" to "μ", "\\pi" to "π", "\\rho" to "ρ", "\\sigma" to "σ", "\\tau" to "τ",
+        "\\phi" to "φ", "\\varphi" to "φ", "\\omega" to "ω",
+        "\\Delta" to "Δ", "\\Sigma" to "Σ", "\\Pi" to "Π", "\\Omega" to "Ω", "\\Theta" to "Θ",
+        "\\times" to "×", "\\cdot" to "·", "\\div" to "÷", "\\pm" to "±", "\\mp" to "∓",
+        "\\leq" to "≤", "\\le" to "≤", "\\geq" to "≥", "\\ge" to "≥", "\\neq" to "≠", "\\ne" to "≠",
+        "\\approx" to "≈", "\\equiv" to "≡", "\\propto" to "∝", "\\infty" to "∞",
+        "\\sum" to "∑", "\\prod" to "∏", "\\int" to "∫", "\\partial" to "∂", "\\nabla" to "∇",
+        "\\forall" to "∀", "\\exists" to "∃", "\\in" to "∈", "\\notin" to "∉",
+        "\\subset" to "⊂", "\\subseteq" to "⊆", "\\cup" to "∪", "\\cap" to "∩",
+        "\\Rightarrow" to "⇒", "\\Leftarrow" to "⇐", "\\Leftrightarrow" to "⇔",
+        "\\rightarrow" to "→", "\\to" to "→", "\\leftarrow" to "←", "\\mapsto" to "↦",
+        "\\ldots" to "…", "\\cdots" to "⋯", "\\degree" to "°",
+        "\\left(" to "(", "\\right)" to ")", "\\left[" to "[", "\\right]" to "]",
+        "\\left|" to "|", "\\right|" to "|", "\\," to " ", "\\;" to " ", "\\!" to ""
+    )
+    symbols.forEach { (cmd, sym) ->
+        if (cmd in out) out = out.replace(cmd, sym)
+    }
+
+    // Superscripts ^{...} or ^x
+    out = Regex("""\^\{([^{}]+)\}""").replace(out) { m -> toSuperscript(m.groupValues[1]) }
+    out = Regex("""\^([0-9nijk+\-])""").replace(out) { m -> toSuperscript(m.groupValues[1]) }
+    // Subscripts _{...} or _x
+    out = Regex("""_\{([^{}]+)\}""").replace(out) { m -> toSubscript(m.groupValues[1]) }
+    out = Regex("""_([0-9ijkmnx])""").replace(out) { m -> toSubscript(m.groupValues[1]) }
+
+    return out.replace(Regex("""\s{2,}"""), " ").trim()
+}
+
+private fun toSuperscript(s: String): String {
+    val map = mapOf(
+        '0' to '⁰', '1' to '¹', '2' to '²', '3' to '³', '4' to '⁴',
+        '5' to '⁵', '6' to '⁶', '7' to '⁷', '8' to '⁸', '9' to '⁹',
+        '+' to '⁺', '-' to '⁻', '=' to '⁼', '(' to '⁽', ')' to '⁾',
+        'n' to 'ⁿ', 'i' to 'ⁱ', 'k' to 'ᵏ', 'x' to 'ˣ', 'y' to 'ʸ'
+    )
+    return if (s.all { it in map }) s.map { map.getValue(it) }.joinToString("") else "^($s)"
+}
+
+private fun toSubscript(s: String): String {
+    val map = mapOf(
+        '0' to '₀', '1' to '₁', '2' to '₂', '3' to '₃', '4' to '₄',
+        '5' to '₅', '6' to '₆', '7' to '₇', '8' to '₈', '9' to '₉',
+        '+' to '₊', '-' to '₋', '=' to '₌', '(' to '₍', ')' to '₎',
+        'i' to 'ᵢ', 'j' to 'ⱼ', 'k' to 'ₖ', 'm' to 'ₘ', 'n' to 'ₙ', 'x' to 'ₓ'
+    )
+    return if (s.all { it in map }) s.map { map.getValue(it) }.joinToString("") else "_$s"
+}
+
+/**
+ * Balances unclosed inline Markdown delimiters (`**`, `` ` ``, `~~`) on the active trailing
+ * streaming line so tokens render smoothly instead of flashing raw markers mid-word.
+ */
+internal fun stabilizeStreamingInline(raw: String): String {
+    if (raw.isEmpty()) return raw
+    var result = raw
+    val backticks = result.count { it == '`' }
+    if (backticks % 2 == 1) {
+        result += "`"
+    } else {
+        val boldPairs = Regex("""\*\*""").findAll(result).count()
+        if (boldPairs % 2 == 1 && !result.endsWith("**")) {
+            result += "**"
+        }
+        val strikePairs = Regex("""~~""").findAll(result).count()
+        if (strikePairs % 2 == 1 && !result.endsWith("~~")) {
+            result += "~~"
+        }
+    }
+    return result
 }
 
 fun parseMarkdownDocument(markdown: String): ParsedMarkdownDocument {
@@ -215,6 +345,11 @@ fun parseMarkdownDocument(markdown: String): ParsedMarkdownDocument {
 fun parseMarkdownBlocks(markdown: String): List<MarkdownBlock> =
     parseMarkdownDocument(markdown).blocks
 
+private fun computeIndentLevel(leadingSpaces: String): Int {
+    val expanded = leadingSpaces.sumOf { if (it == '\t') 4L else 1L }.toInt()
+    return (expanded / 2).coerceIn(0, 3)
+}
+
 private fun parseLinesToBlocks(lines: List<String>): List<MarkdownBlock> {
     val blocks = ArrayList<MarkdownBlock>(8)
     var codeBlockIndex = 0
@@ -229,6 +364,7 @@ private fun parseLinesToBlocks(lines: List<String>): List<MarkdownBlock> {
             continue
         }
 
+        // Fenced code blocks
         if (trimmed.startsWith("```")) {
             val lang = trimmed.removePrefix("```").trim().substringBefore(' ')
             val codeLines = ArrayList<String>()
@@ -256,6 +392,45 @@ private fun parseLinesToBlocks(lines: List<String>): List<MarkdownBlock> {
                     isStreamingOpen = !closed
                 )
             )
+            continue
+        }
+
+        // Display Math Blocks: $$ ... $$ or \[ ... \]
+        if (trimmed.startsWith("$$") || trimmed.startsWith("""\[""")) {
+            val isBracket = trimmed.startsWith("""\[""")
+            val closeTok = if (isBracket) """\]""" else "$$"
+            val openTok = if (isBracket) """\[""" else "$$"
+            val afterOpen = trimmed.removePrefix(openTok).trim()
+            if (afterOpen.endsWith(closeTok) && afterOpen.length > closeTok.length) {
+                val expr = afterOpen.removeSuffix(closeTok).trim()
+                if (expr.isNotEmpty()) {
+                    blocks.add(MarkdownBlock.MathBlock(expr))
+                }
+                i++
+                continue
+            }
+            val mathLines = ArrayList<String>()
+            if (afterOpen.isNotEmpty()) mathLines.add(afterOpen)
+            i++
+            while (i < lines.size) {
+                val cur = lines[i].trim()
+                if (cur == closeTok) {
+                    i++
+                    break
+                }
+                if (cur.endsWith(closeTok)) {
+                    val before = cur.removeSuffix(closeTok).trim()
+                    if (before.isNotEmpty()) mathLines.add(before)
+                    i++
+                    break
+                }
+                mathLines.add(cur)
+                i++
+            }
+            val expr = mathLines.joinToString("\n").trim()
+            if (expr.isNotEmpty()) {
+                blocks.add(MarkdownBlock.MathBlock(expr))
+            }
             continue
         }
 
@@ -297,33 +472,70 @@ private fun parseLinesToBlocks(lines: List<String>): List<MarkdownBlock> {
                 quoteLines.add(lines[i].trim().removePrefix(">").trim())
                 i++
             }
-            blocks.add(MarkdownBlock.Blockquote(quoteLines.joinToString("\n")))
+            var kind = CalloutKind.QUOTE
+            if (quoteLines.isNotEmpty()) {
+                val first = quoteLines.first()
+                val match = CALLOUT_PREFIX_REGEX.find(first)
+                if (match != null) {
+                    kind = when (match.groupValues[1].uppercase(Locale.US)) {
+                        "NOTE" -> CalloutKind.NOTE
+                        "TIP" -> CalloutKind.TIP
+                        "IMPORTANT" -> CalloutKind.IMPORTANT
+                        "WARNING", "CAUTION" -> CalloutKind.WARNING
+                        else -> CalloutKind.QUOTE
+                    }
+                    val remainder = first.removePrefix(match.value).trim()
+                    if (remainder.isNotEmpty()) {
+                        quoteLines[0] = remainder
+                    } else {
+                        quoteLines.removeAt(0)
+                    }
+                }
+            }
+            val joined = quoteLines.joinToString("\n").trim()
+            if (joined.isNotEmpty()) {
+                blocks.add(MarkdownBlock.Blockquote(text = joined, kind = kind))
+            }
             continue
         }
 
         if ((trimmed[0] == '-' || trimmed[0] == '*' || trimmed[0] == '+' || trimmed[0] == '•') &&
             BULLET_TRIMMED_REGEX.matches(trimmed)
         ) {
-            val items = ArrayList<String>()
-            while (i < lines.size && BULLET_RAW_REGEX.matches(lines[i])) {
-                items.add(lines[i].trim().replaceFirst(BULLET_PREFIX_REGEX, ""))
+            val items = ArrayList<MarkdownListItem>()
+            while (i < lines.size) {
+                val m = BULLET_RAW_REGEX.find(lines[i]) ?: break
+                items.add(
+                    MarkdownListItem(
+                        text = m.groupValues[2].trim(),
+                        indentLevel = computeIndentLevel(m.groupValues[1])
+                    )
+                )
                 i++
             }
-            blocks.add(MarkdownBlock.BulletList(items))
+            if (items.isNotEmpty()) {
+                blocks.add(MarkdownBlock.BulletList(items))
+            }
             continue
         }
 
         if (trimmed[0].isDigit() && ORDERED_TRIMMED_REGEX.matches(trimmed)) {
-            val items = ArrayList<Pair<Int, String>>()
-            while (i < lines.size && ORDERED_RAW_REGEX.matches(lines[i])) {
-                val match = ORDERED_CAPTURE_REGEX.find(lines[i].trim())
-                if (match != null) {
-                    val num = match.groupValues[1].toIntOrNull() ?: (items.size + 1)
-                    items.add(num to match.groupValues[2])
-                }
+            val items = ArrayList<MarkdownListItem>()
+            while (i < lines.size) {
+                val m = ORDERED_RAW_REGEX.find(lines[i]) ?: break
+                val num = m.groupValues[2].toIntOrNull() ?: (items.size + 1)
+                items.add(
+                    MarkdownListItem(
+                        text = m.groupValues[3].trim(),
+                        indentLevel = computeIndentLevel(m.groupValues[1]),
+                        number = num
+                    )
+                )
                 i++
             }
-            blocks.add(MarkdownBlock.OrderedList(items))
+            if (items.isNotEmpty()) {
+                blocks.add(MarkdownBlock.OrderedList(items))
+            }
             continue
         }
 
@@ -332,6 +544,8 @@ private fun parseLinesToBlocks(lines: List<String>): List<MarkdownBlock> {
             val cur = lines[i].trim()
             if (cur.isEmpty() ||
                 cur.startsWith("```") ||
+                cur.startsWith("$$") ||
+                cur.startsWith("""\[""") ||
                 (cur[0] == '#' && HEADING_REGEX.matches(cur)) ||
                 cur[0] == '>' ||
                 cur == "---" || cur == "***" || cur == "___" ||
@@ -401,14 +615,14 @@ private fun extractLinksFromDocument(
         when (block) {
             is MarkdownBlock.Heading -> scan(block.text)
             is MarkdownBlock.Paragraph -> scan(block.text)
-            is MarkdownBlock.BulletList -> block.items.forEach(::scan)
-            is MarkdownBlock.OrderedList -> block.items.forEach { scan(it.second) }
+            is MarkdownBlock.BulletList -> block.items.forEach { scan(it.text) }
+            is MarkdownBlock.OrderedList -> block.items.forEach { scan(it.text) }
             is MarkdownBlock.Blockquote -> scan(block.text)
             is MarkdownBlock.Table -> {
                 block.headers.forEach(::scan)
                 block.rows.forEach { r -> r.forEach(::scan) }
             }
-            is MarkdownBlock.CodeBlock, MarkdownBlock.Divider -> Unit
+            is MarkdownBlock.CodeBlock, is MarkdownBlock.MathBlock, MarkdownBlock.Divider -> Unit
         }
     }
     refDefs.forEach { (key, url) ->
@@ -464,7 +678,7 @@ fun OnyxMarkdownContent(
 /**
  * Clean, lightweight Markdown renderer specifically tailored for the collapsible
  * Thinking Process viewport so reasoning text renders bold, headings, lists,
- * inline code, and clickable links properly instead of raw symbols.
+ * math, inline code, and clickable links properly instead of raw symbols.
  */
 @Composable
 fun OnyxThoughtMarkdownContent(
@@ -484,11 +698,13 @@ fun OnyxThoughtMarkdownContent(
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         doc.blocks.forEachIndexed { idx, block ->
-            val suffix = if (isStreaming && idx == doc.blocks.lastIndex) " ▍" else ""
+            val isLast = idx == doc.blocks.lastIndex
+            val suffix = if (isStreaming && isLast) " ▍" else ""
             when (block) {
                 is MarkdownBlock.Heading -> {
-                    val rendered = remember(block.text, suffix, doc.referenceMap, primaryColor, codeBg) {
-                        parseInlineMarkdown(block.text + suffix, doc.referenceMap, primaryColor, codeBg, isStreaming, onOpenLink)
+                    val rendered = remember(block.text, suffix, isStreaming, doc.referenceMap, primaryColor, codeBg) {
+                        val src = if (isStreaming && isLast) stabilizeStreamingInline(block.text) else block.text
+                        parseInlineMarkdown(src + suffix, doc.referenceMap, primaryColor, codeBg, onOpenLink)
                     }
                     Text(
                         text = rendered,
@@ -497,8 +713,9 @@ fun OnyxThoughtMarkdownContent(
                     )
                 }
                 is MarkdownBlock.Paragraph -> {
-                    val rendered = remember(block.text, suffix, doc.referenceMap, primaryColor, codeBg) {
-                        parseInlineMarkdown(block.text + suffix, doc.referenceMap, primaryColor, codeBg, isStreaming, onOpenLink)
+                    val rendered = remember(block.text, suffix, isStreaming, doc.referenceMap, primaryColor, codeBg) {
+                        val src = if (isStreaming && isLast) stabilizeStreamingInline(block.text) else block.text
+                        parseInlineMarkdown(src + suffix, doc.referenceMap, primaryColor, codeBg, onOpenLink)
                     }
                     Text(
                         text = rendered,
@@ -506,15 +723,35 @@ fun OnyxThoughtMarkdownContent(
                         color = bodyColor
                     )
                 }
+                is MarkdownBlock.MathBlock -> {
+                    val formatted = remember(block.expression) { formatMathExpression(block.expression) }
+                    Text(
+                        text = formatted,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontFamily = JetBrainsMonoFamily,
+                            fontStyle = FontStyle.Italic
+                        ),
+                        color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.9f)
+                    )
+                }
                 is MarkdownBlock.BulletList -> {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         block.items.forEachIndexed { itemIdx, item ->
-                            val itemSuffix = if (idx == doc.blocks.lastIndex && itemIdx == block.items.lastIndex) suffix else ""
-                            val rendered = remember(item, itemSuffix, doc.referenceMap, primaryColor, codeBg) {
-                                parseInlineMarkdown(item + itemSuffix, doc.referenceMap, primaryColor, codeBg, isStreaming, onOpenLink)
+                            val isTail = isLast && itemIdx == block.items.lastIndex
+                            val itemSuffix = if (isTail) suffix else ""
+                            val rendered = remember(item.text, itemSuffix, isStreaming, doc.referenceMap, primaryColor, codeBg) {
+                                val src = if (isStreaming && isTail) stabilizeStreamingInline(item.text) else item.text
+                                parseInlineMarkdown(src + itemSuffix, doc.referenceMap, primaryColor, codeBg, onOpenLink)
                             }
-                            Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                                Text("•", style = MaterialTheme.typography.bodySmall, color = primaryColor)
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                modifier = Modifier.padding(start = (item.indentLevel * 12).dp)
+                            ) {
+                                Text(
+                                    text = bulletMarkerFor(item.indentLevel),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = primaryColor
+                                )
                                 Text(
                                     text = rendered,
                                     style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp),
@@ -527,14 +764,19 @@ fun OnyxThoughtMarkdownContent(
                 }
                 is MarkdownBlock.OrderedList -> {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        block.items.forEachIndexed { itemIdx, (num, item) ->
-                            val itemSuffix = if (idx == doc.blocks.lastIndex && itemIdx == block.items.lastIndex) suffix else ""
-                            val rendered = remember(item, itemSuffix, doc.referenceMap, primaryColor, codeBg) {
-                                parseInlineMarkdown(item + itemSuffix, doc.referenceMap, primaryColor, codeBg, isStreaming, onOpenLink)
+                        block.items.forEachIndexed { itemIdx, item ->
+                            val isTail = isLast && itemIdx == block.items.lastIndex
+                            val itemSuffix = if (isTail) suffix else ""
+                            val rendered = remember(item.text, itemSuffix, isStreaming, doc.referenceMap, primaryColor, codeBg) {
+                                val src = if (isStreaming && isTail) stabilizeStreamingInline(item.text) else item.text
+                                parseInlineMarkdown(src + itemSuffix, doc.referenceMap, primaryColor, codeBg, onOpenLink)
                             }
-                            Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                modifier = Modifier.padding(start = (item.indentLevel * 12).dp)
+                            ) {
                                 Text(
-                                    text = "$num.",
+                                    text = "${item.number ?: (itemIdx + 1)}.",
                                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
                                     color = primaryColor
                                 )
@@ -608,13 +850,13 @@ fun SourcesLinksStrip(
             Icon(
                 imageVector = Icons.Outlined.Link,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
                 modifier = Modifier.size(14.dp)
             )
             Text(
-                text = "Links & References (${links.size})",
+                text = "Sources & Links (${links.size})",
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
             )
         }
 
@@ -624,7 +866,7 @@ fun SourcesLinksStrip(
                 .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            links.forEach { link ->
+            links.forEachIndexed { idx, link ->
                 Surface(
                     onClick = { openSafeExternalUrl(context, link.url) },
                     shape = RoundedCornerShape(12.dp),
@@ -633,11 +875,27 @@ fun SourcesLinksStrip(
                     modifier = Modifier.testTag("reference_link_chip")
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Column(modifier = Modifier.widthIn(max = 170.dp)) {
+                        Box(
+                            modifier = Modifier
+                                .size(20.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "${idx + 1}",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = JetBrainsMonoFamily,
+                                    fontSize = 10.sp
+                                ),
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        Column(modifier = Modifier.widthIn(max = 165.dp)) {
                             Text(
                                 text = link.label,
                                 style = MaterialTheme.typography.labelMedium,
@@ -657,13 +915,19 @@ fun SourcesLinksStrip(
                             imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
                             contentDescription = "Open ${link.label}",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(14.dp)
+                            modifier = Modifier.size(13.dp)
                         )
                     }
                 }
             }
         }
     }
+}
+
+private fun bulletMarkerFor(indentLevel: Int): String = when (indentLevel) {
+    0 -> "•"
+    1 -> "◦"
+    else -> "▪"
 }
 
 @Composable
@@ -682,7 +946,7 @@ private fun MarkdownBlocksColumn(
 
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(11.dp)
     ) {
         document.blocks.forEachIndexed { index, block ->
             val isLastBlock = index == document.blocks.lastIndex
@@ -691,13 +955,14 @@ private fun MarkdownBlocksColumn(
             when (block) {
                 is MarkdownBlock.Heading -> {
                     val style = when (block.level) {
-                        1 -> MaterialTheme.typography.headlineSmall
-                        2 -> MaterialTheme.typography.titleLarge
-                        3 -> MaterialTheme.typography.titleMedium
-                        else -> MaterialTheme.typography.titleSmall
+                        1 -> MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold)
+                        2 -> MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold)
+                        3 -> MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
+                        else -> MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
                     }
-                    val rendered = remember(block.text, cursorSuffix, document.referenceMap, primaryColor, codeInlineBg) {
-                        parseInlineMarkdown(block.text + cursorSuffix, document.referenceMap, primaryColor, codeInlineBg, isStreaming, onOpenLink)
+                    val rendered = remember(block.text, cursorSuffix, isStreaming, document.referenceMap, primaryColor, codeInlineBg) {
+                        val src = if (isStreaming && isLastBlock) stabilizeStreamingInline(block.text) else block.text
+                        parseInlineMarkdown(src + cursorSuffix, document.referenceMap, primaryColor, codeInlineBg, onOpenLink)
                     }
                     Text(
                         text = rendered,
@@ -708,36 +973,70 @@ private fun MarkdownBlocksColumn(
                 }
 
                 is MarkdownBlock.Paragraph -> {
-                    val rendered = remember(block.text, cursorSuffix, document.referenceMap, primaryColor, codeInlineBg) {
-                        parseInlineMarkdown(block.text + cursorSuffix, document.referenceMap, primaryColor, codeInlineBg, isStreaming, onOpenLink)
+                    val rendered = remember(block.text, cursorSuffix, isStreaming, document.referenceMap, primaryColor, codeInlineBg) {
+                        val src = if (isStreaming && isLastBlock) stabilizeStreamingInline(block.text) else block.text
+                        parseInlineMarkdown(src + cursorSuffix, document.referenceMap, primaryColor, codeInlineBg, onOpenLink)
                     }
                     Text(
                         text = rendered,
-                        style = MaterialTheme.typography.bodyLarge,
+                        style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 25.sp),
                         color = MaterialTheme.colorScheme.onBackground
                     )
+                }
+
+                is MarkdownBlock.MathBlock -> {
+                    val formatted = remember(block.expression) { formatMathExpression(block.expression) }
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, onyxColors.hairlineSubtle),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = formatted,
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontFamily = JetBrainsMonoFamily,
+                                    fontStyle = FontStyle.Italic,
+                                    lineHeight = 24.sp
+                                ),
+                                color = MaterialTheme.colorScheme.onBackground,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
                 }
 
                 is MarkdownBlock.BulletList -> {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         block.items.forEachIndexed { itemIdx, item ->
-                            val suffix = if (isLastBlock && itemIdx == block.items.lastIndex) cursorSuffix else ""
-                            val rendered = remember(item, suffix, document.referenceMap, primaryColor, codeInlineBg) {
-                                parseInlineMarkdown(item + suffix, document.referenceMap, primaryColor, codeInlineBg, isStreaming, onOpenLink)
+                            val isTail = isLastBlock && itemIdx == block.items.lastIndex
+                            val suffix = if (isTail) cursorSuffix else ""
+                            val rendered = remember(item.text, suffix, isStreaming, document.referenceMap, primaryColor, codeInlineBg) {
+                                val src = if (isStreaming && isTail) stabilizeStreamingInline(item.text) else item.text
+                                parseInlineMarkdown(src + suffix, document.referenceMap, primaryColor, codeInlineBg, onOpenLink)
                             }
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = (item.indentLevel * 16).dp),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Text(
-                                    text = "•",
+                                    text = bulletMarkerFor(item.indentLevel),
                                     style = MaterialTheme.typography.bodyLarge,
-                                    color = primaryColor,
+                                    color = if (item.indentLevel == 0) primaryColor else MaterialTheme.colorScheme.onSurfaceVariant,
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
                                     text = rendered,
-                                    style = MaterialTheme.typography.bodyLarge,
+                                    style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 25.sp),
                                     color = MaterialTheme.colorScheme.onBackground,
                                     modifier = Modifier.weight(1f)
                                 )
@@ -748,27 +1047,31 @@ private fun MarkdownBlocksColumn(
 
                 is MarkdownBlock.OrderedList -> {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        block.items.forEachIndexed { itemIdx, (num, item) ->
-                            val suffix = if (isLastBlock && itemIdx == block.items.lastIndex) cursorSuffix else ""
-                            val rendered = remember(item, suffix, document.referenceMap, primaryColor, codeInlineBg) {
-                                parseInlineMarkdown(item + suffix, document.referenceMap, primaryColor, codeInlineBg, isStreaming, onOpenLink)
+                        block.items.forEachIndexed { itemIdx, item ->
+                            val isTail = isLastBlock && itemIdx == block.items.lastIndex
+                            val suffix = if (isTail) cursorSuffix else ""
+                            val rendered = remember(item.text, suffix, isStreaming, document.referenceMap, primaryColor, codeInlineBg) {
+                                val src = if (isStreaming && isTail) stabilizeStreamingInline(item.text) else item.text
+                                parseInlineMarkdown(src + suffix, document.referenceMap, primaryColor, codeInlineBg, onOpenLink)
                             }
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = (item.indentLevel * 16).dp),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Text(
-                                    text = "$num.",
+                                    text = "${item.number ?: (itemIdx + 1)}.",
                                     style = MaterialTheme.typography.bodyMedium.copy(
                                         fontFamily = JetBrainsMonoFamily,
                                         fontWeight = FontWeight.SemiBold
                                     ),
                                     color = primaryColor,
-                                    modifier = Modifier.padding(top = 2.dp)
+                                    modifier = Modifier.padding(top = 3.dp)
                                 )
                                 Text(
                                     text = rendered,
-                                    style = MaterialTheme.typography.bodyLarge,
+                                    style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 25.sp),
                                     color = MaterialTheme.colorScheme.onBackground,
                                     modifier = Modifier.weight(1f)
                                 )
@@ -778,8 +1081,16 @@ private fun MarkdownBlocksColumn(
                 }
 
                 is MarkdownBlock.Blockquote -> {
-                    val rendered = remember(block.text, cursorSuffix, document.referenceMap, primaryColor, codeInlineBg) {
-                        parseInlineMarkdown(block.text + cursorSuffix, document.referenceMap, primaryColor, codeInlineBg, isStreaming, onOpenLink)
+                    val rendered = remember(block.text, cursorSuffix, isStreaming, document.referenceMap, primaryColor, codeInlineBg) {
+                        val src = if (isStreaming && isLastBlock) stabilizeStreamingInline(block.text) else block.text
+                        parseInlineMarkdown(src + cursorSuffix, document.referenceMap, primaryColor, codeInlineBg, onOpenLink)
+                    }
+                    val accent = when (block.kind) {
+                        CalloutKind.QUOTE -> primaryColor
+                        CalloutKind.NOTE -> onyxColors.geminiAccent
+                        CalloutKind.TIP -> onyxColors.successAccent
+                        CalloutKind.IMPORTANT -> onyxColors.thinkingAccent
+                        CalloutKind.WARNING -> MaterialTheme.colorScheme.error
                     }
                     Box(
                         modifier = Modifier
@@ -790,19 +1101,38 @@ private fun MarkdownBlocksColumn(
                                 val barW = 3.dp.toPx()
                                 val inset = 8.dp.toPx()
                                 drawRoundRect(
-                                    color = primaryColor,
+                                    color = accent,
                                     topLeft = Offset(inset, inset),
                                     size = Size(barW, (size.height - inset * 2f).coerceAtLeast(0f)),
                                     cornerRadius = CornerRadius(barW, barW)
                                 )
                             }
-                            .padding(start = 22.dp, end = 12.dp, top = 10.dp, bottom = 10.dp)
+                            .padding(start = 22.dp, end = 14.dp, top = 10.dp, bottom = 10.dp)
                     ) {
-                        Text(
-                            text = rendered,
-                            style = MaterialTheme.typography.bodyMedium.copy(fontStyle = FontStyle.Italic),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            if (block.kind != CalloutKind.QUOTE) {
+                                Text(
+                                    text = block.kind.badge,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                        letterSpacing = 0.6.sp
+                                    ),
+                                    color = accent
+                                )
+                            }
+                            Text(
+                                text = rendered,
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontStyle = if (block.kind == CalloutKind.QUOTE) FontStyle.Italic else FontStyle.Normal,
+                                    lineHeight = 22.sp
+                                ),
+                                color = if (block.kind == CalloutKind.QUOTE) {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                } else {
+                                    MaterialTheme.colorScheme.onBackground.copy(alpha = 0.9f)
+                                }
+                            )
+                        }
                     }
                 }
 
@@ -865,7 +1195,7 @@ private fun OnyxMarkdownTable(
             ) {
                 headers.forEach { header ->
                     val rendered = remember(header, refDefs, primaryColor, codeInlineBg) {
-                        parseInlineMarkdown(header, refDefs, primaryColor, codeInlineBg, false, onOpenLink)
+                        parseInlineMarkdown(header, refDefs, primaryColor, codeInlineBg, onOpenLink)
                     }
                     Text(
                         text = rendered,
@@ -875,16 +1205,23 @@ private fun OnyxMarkdownTable(
                     )
                 }
             }
-            rows.forEach { row ->
+            rows.forEachIndexed { rowIndex, row ->
                 HorizontalDivider(color = onyxColors.hairlineSubtle, thickness = 1.dp)
+                val rowBg = if (rowIndex % 2 == 1) {
+                    MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.45f)
+                } else {
+                    Color.Transparent
+                }
                 Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                    modifier = Modifier
+                        .background(rowBg)
+                        .padding(horizontal = 14.dp, vertical = 9.dp),
                     horizontalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
                     headers.indices.forEach { colIdx ->
                         val cell = row.getOrElse(colIdx) { "" }
                         val rendered = remember(cell, refDefs, primaryColor, codeInlineBg) {
-                            parseInlineMarkdown(cell, refDefs, primaryColor, codeInlineBg, false, onOpenLink)
+                            parseInlineMarkdown(cell, refDefs, primaryColor, codeInlineBg, onOpenLink)
                         }
                         Text(
                             text = rendered,
@@ -919,12 +1256,16 @@ private fun OnyxCodeCard(
     }
 
     val isTruncated = block.lineCount > MAX_INLINE_CODE_PREVIEW_LINES
-    val previewSnippet = remember(block.code, isTruncated) {
+    val previewLines = remember(block.code, isTruncated) {
         if (!isTruncated) {
-            block.code
+            block.code.split("\n")
         } else {
-            block.code.lineSequence().take(MAX_INLINE_CODE_PREVIEW_LINES).joinToString("\n")
+            block.code.lineSequence().take(MAX_INLINE_CODE_PREVIEW_LINES).toList()
         }
+    }
+    val previewSnippet = remember(previewLines) { previewLines.joinToString("\n") }
+    val lineNumbersText = remember(previewLines.size) {
+        (1..previewLines.size).joinToString("\n")
     }
 
     val renderedPreview = remember(previewSnippet, isStreaming, onyxColors) {
@@ -970,7 +1311,11 @@ private fun OnyxCodeCard(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "${block.spec.canonicalName} · ${block.lineCount} lines",
+                        text = if (isStreaming) {
+                            "${block.spec.canonicalName} · Streaming…"
+                        } else {
+                            "${block.spec.canonicalName} · ${block.lineCount} lines"
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
                         maxLines = 1
@@ -1029,46 +1374,67 @@ private fun OnyxCodeCard(
 
             HorizontalDivider(color = onyxColors.hairlineSubtle, thickness = 1.dp)
 
-            val hScroll = rememberScrollState()
-            Box(
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(hScroll)
-                    .padding(horizontal = 14.dp, vertical = 12.dp)
+                    .padding(vertical = 12.dp)
             ) {
                 Text(
-                    text = renderedPreview,
+                    text = lineNumbersText,
                     style = MaterialTheme.typography.bodySmall.copy(
                         fontFamily = JetBrainsMonoFamily,
-                        fontSize = 12.5.sp,
+                        fontSize = 11.5.sp,
                         lineHeight = 19.sp
-                    )
+                    ),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.36f),
+                    textAlign = TextAlign.End,
+                    modifier = Modifier
+                        .widthIn(min = 32.dp)
+                        .padding(start = 10.dp, end = 10.dp)
                 )
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .horizontalScroll(rememberScrollState())
+                        .padding(end = 14.dp)
+                ) {
+                    Text(
+                        text = renderedPreview,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontFamily = JetBrainsMonoFamily,
+                            fontSize = 12.5.sp,
+                            lineHeight = 19.sp
+                        ),
+                        softWrap = false
+                    )
+                }
             }
 
             if (isTruncated) {
                 HorizontalDivider(color = onyxColors.hairlineSubtle, thickness = 1.dp)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(onyxColors.codeHeader.copy(alpha = 0.7f))
-                        .clickable(onClick = onViewCode)
-                        .padding(horizontal = 14.dp, vertical = 11.dp)
-                        .testTag("expand_full_code_bar"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                Surface(
+                    onClick = onViewCode,
+                    color = onyxColors.codeHeader.copy(alpha = 0.65f),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(
-                        text = "View all ${block.lineCount} lines",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    Icon(
-                        imageVector = Icons.Outlined.OpenInFull,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(15.dp)
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "View all ${block.lineCount} lines",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = "Open & Download ${block.spec.extension.uppercase()}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
         }
@@ -1076,23 +1442,12 @@ private fun OnyxCodeCard(
 }
 
 private fun parseInlineMarkdown(
-    rawText: String,
+    text: String,
     refDefs: Map<String, String>,
     accentColor: Color,
     codeBg: Color,
-    isStreaming: Boolean,
     onOpenLink: (String) -> Unit
 ): AnnotatedString {
-    // Gracefully hide a dangling unclosed bold/code delimiter at the live cursor tip
-    val text = if (isStreaming && rawText.endsWith(" ▍")) {
-        rawText
-    } else {
-        rawText
-    }
-    if ('`' !in text && '*' !in text && '_' !in text && '~' !in text && '[' !in text && "http" !in text) {
-        return AnnotatedString(text)
-    }
-
     val linkStyles = TextLinkStyles(
         style = SpanStyle(
             color = accentColor,
@@ -1168,6 +1523,34 @@ private fun parseInlineMarkdown(
                     val trailing = full.removePrefix(cleaned)
                     appendSafeLink(cleaned, cleaned, linkStyles, onOpenLink)
                     if (trailing.isNotEmpty()) append(trailing)
+                }
+                match.groupValues[8].isNotEmpty() -> {
+                    pushStyle(
+                        SpanStyle(
+                            fontFamily = JetBrainsMonoFamily,
+                            fontStyle = FontStyle.Italic,
+                            background = codeBg.copy(alpha = 0.65f)
+                        )
+                    )
+                    append(" ${formatMathExpression(match.groupValues[8])} ")
+                    pop()
+                }
+                match.groupValues[9].isNotEmpty() -> {
+                    val expr = match.groupValues[9]
+                    // Avoid turning currency like "$50 and $60" into math
+                    if (expr.first().isDigit() && expr.none { it in "\\^_=+-*/" }) {
+                        append(token)
+                    } else {
+                        pushStyle(
+                            SpanStyle(
+                                fontFamily = JetBrainsMonoFamily,
+                                fontStyle = FontStyle.Italic,
+                                background = codeBg.copy(alpha = 0.65f)
+                            )
+                        )
+                        append(" ${formatMathExpression(expr)} ")
+                        pop()
+                    }
                 }
                 else -> append(token)
             }

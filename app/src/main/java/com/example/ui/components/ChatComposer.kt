@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -52,6 +53,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
@@ -96,9 +98,20 @@ fun ChatComposer(
     val onyxColors = LocalOnyxColors.current
     val haptics = LocalHapticFeedback.current
     var showAttachMenu by remember { mutableStateOf(false) }
+    var isFocused by remember { mutableStateOf(false) }
 
     val canSend = (draft.isNotBlank() || pendingAttachments.isNotEmpty()) && !isRecordingVoice
-    val placeholderText = when (settings.model.task) {
+    val accent = onyxColors.providerAccent(settings.effectiveProvider)
+    val borderColor by animateColorAsState(
+        targetValue = when {
+            isRecordingVoice -> MaterialTheme.colorScheme.error.copy(alpha = 0.72f)
+            isFocused -> accent.copy(alpha = 0.45f)
+            else -> onyxColors.hairlineStrong.copy(alpha = 0.68f)
+        },
+        label = "composerBorder"
+    )
+
+    val placeholderText = when (settings.effectiveTask) {
         ModelTask.CHAT -> stringResource(R.string.composer_placeholder)
         ModelTask.VISION -> "Attach a photo and ask what's inside…"
         ModelTask.TRANSLATION -> "Enter text to translate…"
@@ -121,14 +134,7 @@ fun ChatComposer(
         Surface(
             shape = RoundedCornerShape(24.dp),
             color = MaterialTheme.colorScheme.surfaceContainer,
-            border = BorderStroke(
-                1.dp,
-                if (isRecordingVoice) {
-                    MaterialTheme.colorScheme.error.copy(alpha = 0.65f)
-                } else {
-                    onyxColors.hairlineStrong.copy(alpha = 0.65f)
-                }
-            ),
+            border = BorderStroke(1.dp, borderColor),
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 760.dp)
@@ -160,7 +166,7 @@ fun ChatComposer(
                         Text(
                             text = placeholderText,
                             style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.62f),
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -179,6 +185,7 @@ fun ChatComposer(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 24.dp)
+                            .onFocusChanged { isFocused = it.isFocused }
                             .testTag("chat_input_field")
                     )
                 }
@@ -270,9 +277,8 @@ fun ChatComposer(
                     }
 
                     // Contextual primary control pill
-                    val accent = onyxColors.providerAccent(settings.model.provider)
                     when {
-                        settings.model.supportsThinking -> {
+                        settings.effectiveSupportsThinking -> {
                             val activeTier = settings.effectiveThinkingLevel
                             Surface(
                                 onClick = {
@@ -307,7 +313,7 @@ fun ChatComposer(
                             }
                         }
 
-                        settings.model.isTts -> {
+                        settings.isTts -> {
                             val label = buildString {
                                 append("Voice · ")
                                 when {
@@ -355,7 +361,7 @@ fun ChatComposer(
                             }
                         }
 
-                        settings.model.isTranslation -> {
+                        settings.isTranslation -> {
                             val targetLabel = settings.translationTargetLang
                                 .takeIf { it.isNotBlank() }
                                 ?.replaceFirstChar { it.uppercase() }
@@ -391,8 +397,8 @@ fun ChatComposer(
                         }
 
                         else -> {
-                            val cap = settings.model.capability
-                            val modeLabel = when (settings.model.task) {
+                            val cap = settings.effectiveCapability
+                            val modeLabel = when (settings.effectiveTask) {
                                 ModelTask.VISION -> "Vision"
                                 ModelTask.IMAGE_TO_IMAGE -> "Image Edit"
                                 ModelTask.STT -> "Transcribe"
@@ -437,7 +443,7 @@ fun ChatComposer(
                     Spacer(modifier = Modifier.weight(1f))
 
                     // Voice recording button for Speech-to-Text models
-                    if (settings.model.isStt && !isGenerating) {
+                    if (settings.isStt && !isGenerating) {
                         IconButton(
                             onClick = {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)

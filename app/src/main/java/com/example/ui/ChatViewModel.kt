@@ -14,9 +14,12 @@ import com.example.data.media.VoiceRecorderController
 import com.example.data.model.AiModelOption
 import com.example.data.model.AttachmentItem
 import com.example.data.model.ChatSettings
+import com.example.data.model.CustomCloudflareModel
+import com.example.data.model.CustomCloudflareModelCatalog
 import com.example.data.model.LiveStreamState
 import com.example.data.model.ModelCapability
 import com.example.data.model.ModelProvider
+import com.example.data.model.ModelTask
 import com.example.data.model.ThinkingLevelOption
 import com.example.data.model.TtsLanguageMode
 import com.example.data.preferences.ApiKeysConfig
@@ -120,13 +123,54 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { settingsRepository.updateModel(model) }
     }
 
+    fun selectCustomCloudflareModel(modelId: String) {
+        viewModelScope.launch { settingsRepository.selectCustomCloudflareModel(modelId) }
+    }
+
+    fun addCustomCloudflareModel(modelId: String, displayName: String, task: ModelTask): Boolean {
+        val cleanId = modelId.trim()
+        if (!CustomCloudflareModelCatalog.isValidModelId(cleanId)) {
+            _snackbarEvents.tryEmit("Enter a valid Cloudflare model ID (e.g. @cf/meta/llama-3.3-70b-instruct-fp8-fast)")
+            return false
+        }
+        val cleanName = displayName.trim().ifBlank {
+            CustomCloudflareModelCatalog.deriveDisplayName(cleanId)
+        }
+        viewModelScope.launch {
+            settingsRepository.addCustomCloudflareModel(
+                CustomCloudflareModel(modelId = cleanId, displayName = cleanName, task = task),
+                selectImmediately = true
+            )
+            _snackbarEvents.tryEmit("Added $cleanName")
+        }
+        return true
+    }
+
+    fun removeCustomCloudflareModel(modelId: String) {
+        viewModelScope.launch {
+            settingsRepository.removeCustomCloudflareModel(modelId)
+            _snackbarEvents.tryEmit("Removed custom Cloudflare model")
+        }
+    }
+
     fun selectCapabilityDefault(capability: ModelCapability) {
         val keys = apiKeys.value
+        val currentSettings = settings.value
+        if (capability == ModelCapability.CHAT &&
+            !keys.isConfigured(ModelProvider.GEMINI) &&
+            !keys.isConfigured(ModelProvider.SARVAM) &&
+            keys.isConfigured(ModelProvider.CLOUDFLARE)
+        ) {
+            val customChat = currentSettings.customCloudflareModels.firstOrNull { it.capability == ModelCapability.CHAT }
+            if (customChat != null) {
+                selectCustomCloudflareModel(customChat.modelId)
+                return
+            }
+        }
         val target = when (capability) {
             ModelCapability.CHAT -> when {
                 keys.isConfigured(ModelProvider.GEMINI) -> AiModelOption.GEMINI_3_8_FLASH
                 keys.isConfigured(ModelProvider.SARVAM) -> AiModelOption.SARVAM_105B
-                keys.isConfigured(ModelProvider.CLOUDFLARE) -> AiModelOption.CF_GPT_6_2_SOL
                 keys.isConfigured(ModelProvider.CUSTOM) -> AiModelOption.CUSTOM_OPENAI
                 else -> AiModelOption.GEMINI_3_8_FLASH
             }
@@ -143,14 +187,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectThinkingLevel(level: ThinkingLevelOption) {
-        val currentModel = settings.value.model
-        if (!currentModel.supportsThinking) return
-        viewModelScope.launch { settingsRepository.updateThinkingLevel(currentModel, level) }
+        val current = settings.value
+        if (!current.effectiveSupportsThinking) return
+        viewModelScope.launch { settingsRepository.updateThinkingLevel(current.model, level) }
     }
 
     fun cycleThinkingLevel() {
         val current = settings.value
-        if (!current.model.supportsThinking) return
+        if (!current.effectiveSupportsThinking) return
         val next = current.model.nextThinking(current.effectiveThinkingLevel)
         selectThinkingLevel(next)
     }
@@ -254,8 +298,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     fun editAndResendPrompt(userMessageId: String, newPromptText: String) {
         val currentSettings = settings.value
-        if (!apiKeys.value.isConfigured(currentSettings.model.provider)) {
-            _snackbarEvents.tryEmit("Add your ${currentSettings.model.provider.label} API key first")
+        if (!apiKeys.value.isConfigured(currentSettings.effectiveProvider)) {
+            _snackbarEvents.tryEmit("Add your ${currentSettings.effectiveProvider.label} API key first")
             return
         }
         coordinator.editAndResendMessage(
@@ -272,7 +316,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     fun movePromptToChat(userMessageId: String, targetThreadId: String?) {
         val sourceId = _activeThreadId.value
-        val modelId = settings.value.model.modelId
+        val modelId = settings.value.effectiveModelId
         viewModelScope.launch {
             val destId = coordinator.movePromptToThread(
                 sourceThreadId = sourceId,
@@ -289,7 +333,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     fun branchChatFromMessage(messageId: String) {
         val sourceId = _activeThreadId.value
-        val modelId = settings.value.model.modelId
+        val modelId = settings.value.effectiveModelId
         viewModelScope.launch {
             val newThreadId = coordinator.branchConversation(
                 sourceThreadId = sourceId,
@@ -321,7 +365,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             settingsRepository.updateModel(model)
             val clamped = model.clampThinking(settings.value.thinkingLevel)
-            val updated = settings.value.copy(model = model, thinkingLevel = clamped)
+            val updated = settings.value.copy(
+                model = model,
+                thinkingLevel = clamped,
+                activeCustomCloudflareModelId = ""
+            )
             coordinator.regenerateMessage(
                 threadId = _activeThreadId.value,
                 targetAssistantMessageId = messageId,

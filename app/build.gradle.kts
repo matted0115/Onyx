@@ -21,7 +21,7 @@ android {
       .toInt()
       .coerceAtLeast(100_000)
     versionCode = monotonicVersionCode
-    versionName = if (ciRunNumber != null) "7.0.$ciRunNumber" else "7.0.0"
+    versionName = if (ciRunNumber != null) "8.0.$ciRunNumber" else "8.0.0"
 
     ndk {
       abiFilters += listOf("arm64-v8a")

@@ -6,6 +6,9 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.ChatDatabase
 import com.example.data.local.ChatMessageEntity
 import com.example.data.local.ChatThreadEntity
+import com.example.data.model.CustomCloudflareModel
+import com.example.data.model.CustomCloudflareModelCatalog
+import com.example.data.model.ModelTask
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -121,5 +124,21 @@ class ChatDatabaseRobolectricTest {
         val afterEdit = dao.getMessagesOnce(sourceId)
         assertEquals(1, afterEdit.size)
         assertEquals("First edited", afterEdit.first().content)
+    }
+
+    @Test
+    fun customCloudflareModelJsonCodecRoundTripsAndFiltersInvalidIds() {
+        val sample = listOf(
+            CustomCloudflareModel("@cf/qwen/qwq-32b", "Qwen QwQ 32B", ModelTask.CHAT),
+            CustomCloudflareModel("@cf/black-forest-labs/flux-1-schnell", "FLUX.1 Schnell", ModelTask.TEXT_TO_IMAGE)
+        )
+        val encoded = CustomCloudflareModelCatalog.encode(sample)
+        val decoded = CustomCloudflareModelCatalog.decode(encoded)
+        assertEquals(sample, decoded)
+
+        val poisoned = """[{"modelId":"../evil/path","displayName":"Bad","task":"CHAT"},{"modelId":"@cf/meta/llama-3.3-70b-instruct-fp8-fast","displayName":"Llama 3.3","task":"CHAT"}]"""
+        val filtered = CustomCloudflareModelCatalog.decode(poisoned)
+        assertEquals(1, filtered.size)
+        assertEquals("@cf/meta/llama-3.3-70b-instruct-fp8-fast", filtered.first().modelId)
     }
 }

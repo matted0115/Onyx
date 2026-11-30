@@ -284,7 +284,7 @@ jobs:
       - name: Collect Versioned APKs
         run: |
           mkdir -p dist-apks
-          VERSION_TAG="v7.0.${GITHUB_RUN_NUMBER}"
+          VERSION_TAG="v8.0.${GITHUB_RUN_NUMBER}"
           echo "VERSION_TAG=${VERSION_TAG}" >> "$GITHUB_ENV"
 
           if [ -f app/build/outputs/apk/debug/app-debug.apk ]; then
@@ -300,7 +300,7 @@ jobs:
       - name: Upload APK Artifacts
         uses: actions/upload-artifact@v6
         with:
-          name: Onyx-APK-v7.0.${{ github.run_number }}
+          name: Onyx-APK-v8.0.${{ github.run_number }}
           path: dist-apks/*.apk
           retention-days: 30
 
@@ -311,10 +311,10 @@ jobs:
           RELEASE_NOTES="Automated Android 15+ (\`arm64-v8a\`) build for commit \`${GITHUB_SHA::7}\`.
 
           - **Version:** \`${VERSION_TAG}\`
-          - **Fixed Multi-Turn Chat Memory:** Eliminated SQLite cascade wipe so every prompt, reply, and attachment stays intact and is sent as context in the same conversation.
-          - **Live Markdown & Thinking Rendering:** Formatted headings, code, tables, lists, clickable links/references, and thinking notes render smoothly from the first token.
-          - **Long-Press Prompt Actions & Optional Voice Controls:** Copy, Edit & Resend, Put in Composer, Move to Another Chat, Branch, Share, or Delete any sent prompt, plus optional Auto/Manual language & voice picker for TTS.
-          - **Full Cloudflare Workers AI + Gemini + Sarvam Roster:** Added all 19 Cloudflare Workers AI models (Chat, Vision, Translation, Text-to-Image, Image-to-Image, Text-to-Video, TTS, and STT with live mic recording) alongside verified Gemini and Sarvam AI models.
+          - **Fixed Cloudflare Workers AI Requests:** Removed the 4 paid-billing-only chat models (GPT 6.2 SOL, Claude Fable 5.2, Clairic Flash, Muse Ember) and fixed the \`400: required properties at '/' are 'model,fields'\` error across all partner Image, Video, TTS, STT, and Moondream 3.1 Vision models.
+          - **Add Custom Cloudflare Models:** Add any Cloudflare Workers AI model ID (including 1-tap free-tier native \`@cf/...\` presets like Llama 3.3 70B, Qwen QwQ 32B, DeepSeek R1, FLUX.1/2, and Whisper Turbo) directly inside the Models picker.
+          - **Upgraded Rendering:** Smoother live streaming with inline delimiter auto-balancing, LaTeX math formatting, nested lists, GitHub callouts, zebra tables, and line-numbered code blocks.
+          - **Premium Model Picker & UI Polish:** Instant model search, compact scannable rows with inline Thinking/Voice/Translation controls, and refined obsidian styling.
           - **Bring Your Own Keys (BYOK) & In-Place Updates:** Encrypted on-device with Android Keystore and signed with the persistent keystore for \`com.aistudio.onyxchat.vkmrqp\`."
 
           if gh release view "$VERSION_TAG" >/dev/null 2>&1; then
