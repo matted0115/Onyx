@@ -14,6 +14,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
+import java.util.concurrent.atomic.AtomicBoolean
 
 private const val TAG = "OnyxGenService"
 private const val CHANNEL_ID = "onyx_active_generation"
@@ -22,9 +23,14 @@ private const val EXTRA_STATUS_TEXT = "extra_status_text"
 private const val ACTION_STOP = "com.example.action.STOP_GEN_SERVICE"
 
 /**
- * Battery-conscious dataSync foreground service that runs ONLY while an active AI response
- * or media generation is in flight so closing or switching away from Onyx does not interrupt it.
- * Holds zero WakeLocks and stops itself immediately when the last active request finishes.
+ * Battery-conscious dataSync foreground service that runs ONLY while an active AI network
+ * request is in flight so switching apps does not interrupt generation.
+ *
+ * Crash-safe lifecycle contract:
+ * - Android 12–16 throws ForegroundServiceDidNotStartInTimeException if startForegroundService()
+ *   is followed by stopService() before onStartCommand() invokes startForeground().
+ * - Therefore onStartCommand() ALWAYS enters foreground state first, then immediately stops
+ *   itself cleanly if [shouldStayRunning] has already been cleared while the start intent was queued.
  */
 class GenerationForegroundService : Service() {
 
@@ -36,31 +42,42 @@ class GenerationForegroundService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) {
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return START_NOT_STICKY
-        }
-
         val status = intent?.getStringExtra(EXTRA_STATUS_TEXT)
             ?.takeIf { it.isNotBlank() }
             ?: "Finishing response in background…"
 
-        val notification = buildNotification(status)
-        try {
+        // Always satisfy Android's startForegroundService() contract before checking stop flags.
+        val enteredForeground = runCatching {
             startForeground(
                 NOTIFICATION_ID,
-                notification,
+                buildNotification(status),
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
             )
-        } catch (e: Exception) {
+            true
+        }.onFailure { e ->
             Log.w(TAG, "Unable to enter foreground service state: ${e.message}")
-            stopSelf()
+        }.getOrDefault(false)
+
+        if (!enteredForeground) {
+            isServiceActive.set(false)
+            stopSelf(startId)
+            return START_NOT_STICKY
         }
+
+        isServiceActive.set(true)
+
+        if (intent?.action == ACTION_STOP || !shouldStayRunning.get()) {
+            runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+            isServiceActive.set(false)
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
+
         return START_NOT_STICKY
     }
 
     override fun onDestroy() {
+        isServiceActive.set(false)
         runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
         super.onDestroy()
     }
@@ -94,7 +111,7 @@ class GenerationForegroundService : Service() {
         )
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_onyx)
             .setContentTitle("Onyx")
             .setContentText(statusText)
             .setOngoing(true)
@@ -106,7 +123,11 @@ class GenerationForegroundService : Service() {
     }
 
     companion object {
+        private val shouldStayRunning = AtomicBoolean(false)
+        private val isServiceActive = AtomicBoolean(false)
+
         fun startOrUpdate(context: Context, statusText: String) {
+            shouldStayRunning.set(true)
             runCatching {
                 val intent = Intent(context.applicationContext, GenerationForegroundService::class.java)
                     .putExtra(EXTRA_STATUS_TEXT, statusText)
@@ -117,10 +138,16 @@ class GenerationForegroundService : Service() {
         }
 
         fun stop(context: Context) {
-            runCatching {
-                context.applicationContext.stopService(
-                    Intent(context.applicationContext, GenerationForegroundService::class.java)
-                )
+            shouldStayRunning.set(false)
+            // Only call stopService() once startForeground() has already executed.
+            // If startForegroundService() is still queued, onStartCommand() will fulfill
+            // startForeground() and immediately stopSelf() without triggering a system crash.
+            if (isServiceActive.get()) {
+                runCatching {
+                    context.applicationContext.stopService(
+                        Intent(context.applicationContext, GenerationForegroundService::class.java)
+                    )
+                }
             }
         }
     }

@@ -284,7 +284,7 @@ jobs:
       - name: Collect Versioned APKs
         run: |
           mkdir -p dist-apks
-          VERSION_TAG="v8.0.${GITHUB_RUN_NUMBER}"
+          VERSION_TAG="v9.0.${GITHUB_RUN_NUMBER}"
           echo "VERSION_TAG=${VERSION_TAG}" >> "$GITHUB_ENV"
 
           if [ -f app/build/outputs/apk/debug/app-debug.apk ]; then
@@ -300,7 +300,7 @@ jobs:
       - name: Upload APK Artifacts
         uses: actions/upload-artifact@v6
         with:
-          name: Onyx-APK-v8.0.${{ github.run_number }}
+          name: Onyx-APK-v9.0.${{ github.run_number }}
           path: dist-apks/*.apk
           retention-days: 30
 
@@ -311,10 +311,10 @@ jobs:
           RELEASE_NOTES="Automated Android 15+ (\`arm64-v8a\`) build for commit \`${GITHUB_SHA::7}\`.
 
           - **Version:** \`${VERSION_TAG}\`
-          - **Fixed Cloudflare Workers AI Requests:** Removed the 4 paid-billing-only chat models (GPT 6.2 SOL, Claude Fable 5.2, Clairic Flash, Muse Ember) and fixed the \`400: required properties at '/' are 'model,fields'\` error across all partner Image, Video, TTS, STT, and Moondream 3.1 Vision models.
-          - **Add Custom Cloudflare Models:** Add any Cloudflare Workers AI model ID (including 1-tap free-tier native \`@cf/...\` presets like Llama 3.3 70B, Qwen QwQ 32B, DeepSeek R1, FLUX.1/2, and Whisper Turbo) directly inside the Models picker.
-          - **Upgraded Rendering:** Smoother live streaming with inline delimiter auto-balancing, LaTeX math formatting, nested lists, GitHub callouts, zebra tables, and line-numbered code blocks.
-          - **Premium Model Picker & UI Polish:** Instant model search, compact scannable rows with inline Thinking/Voice/Translation controls, and refined obsidian styling.
+          - **16 Verified Free-Tier Native Cloudflare Models Built In:** Replaced all paid partner models and removed deprecated DeepSeek R1 with active free daily-Neurons native \`@cf/...\` models (Llama 3.3 70B Fast, Llama 4 Scout 17B, Qwen QwQ 32B, Qwen 3 30B, Qwen 2.5 Coder 32B, Mistral Small 3.1, Llama 3.2 11B Vision, LLaVA 1.5, M2M100, FLUX.1 Schnell, FLUX.2 Dev, Leonardo Lucid Origin, Deepgram Aura-1 TTS, MeloTTS, Whisper Large v3 Turbo, and Deepgram Nova-3 STT) while keeping the custom \`+ CF Model\` adder.
+          - **Fixed Vision & Speech-to-Text Force-Close Crash:** Eliminated the Android 15/16 foreground-service timing crash and added pre-flight media guards plus contextual 1-tap photo/audio composer banners so sending text without media never crashes or discards your draft.
+          - **Upgraded Interactive Rendering:** Clickable, pill-accented links with long-press action sheets (Copy URL, Copy link text, Open in browser, Share), interactive task lists, \`==highlights==\`, \`<kbd>\` keycaps, aligned copyable Markdown tables, copyable LaTeX math cards, rich callouts, and native partial text selection.
+          - **Elevated Model Picker & UI Polish:** Active Model Hero Card with inline Thinking/Voice/Translation controls, Provider filter chips with live key indicators, dynamic task tabs with counts, and refined obsidian styling.
           - **Bring Your Own Keys (BYOK) & In-Place Updates:** Encrypted on-device with Android Keystore and signed with the persistent keystore for \`com.aistudio.onyxchat.vkmrqp\`."
 
           if gh release view "$VERSION_TAG" >/dev/null 2>&1; then

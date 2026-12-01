@@ -187,7 +187,7 @@ fun EmptyChatCanvas(
                         .padding(4.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    ModelCapability.entries.forEach { cap ->
+                    settings.visibleCapabilities.forEach { cap ->
                         val selected = settings.effectiveCapability == cap
                         Surface(
                             onClick = { onSelectCapability(cap) },

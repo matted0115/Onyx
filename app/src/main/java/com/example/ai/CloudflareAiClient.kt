@@ -21,13 +21,17 @@ import java.util.Locale
 /**
  * Direct Cloudflare Workers AI REST API client (BYOK: Account ID + Workers AI API Token).
  *
- * Routing strategy:
- * - Native Workers AI models (`@cf/...`, `@hf/...`): call `POST /accounts/{id}/ai/run/{modelId}`
- *   directly (and `/ai/v1/chat/completions` for streaming chat, with multipart auto-retry for FLUX.2).
- * - Partner catalog models (`bytedance/...`, `google/...`, `klingai/...`, `openai/...`,
- *   `kwaivgi/...`, `black-forest-labs/...`, `minimax/...`, `elevenlabs/...`, `xai/...`):
- *   call the universal `POST /accounts/{id}/ai/run` endpoint with `{ "model": ..., "input": ... }`
- *   first, with automatic schema recovery if Cloudflare expects `"fields"` or `"multipart"`.
+ * Optimized for verified free-tier native `@cf/...` & `@hf/...` models (10,000 daily Neurons):
+ * - Chat / Reasoning / Code: `/ai/v1/chat/completions` streaming with `<think>...</think>` extraction
+ *   and automatic fallback to `/ai/run/{modelId}`.
+ * - Vision: `@cf/meta/llama-3.2-11b-vision-instruct` (auto-accepts Meta license once if prompted)
+ *   and `@cf/llava-hf/llava-1.5-7b-hf` (JSON byte-array / binary).
+ * - Image: `@cf/black-forest-labs/flux-1-schnell`, `@cf/black-forest-labs/flux-2-dev` (multipart),
+ *   `@cf/leonardo/lucid-origin`, SDXL, etc.
+ * - TTS: `@cf/deepgram/aura-1` (speaker + mp3), `@cf/myshell-ai/melotts` (prompt + lang).
+ * - STT: `@cf/openai/whisper-large-v3-turbo`, `@cf/deepgram/nova-3` (query params + nested transcript).
+ * - Translation: `@cf/meta/m2m100-1.2b`.
+ * - Still supports any custom user-added model slug seamlessly.
  */
 object CloudflareAiClient {
 
@@ -70,19 +74,32 @@ object CloudflareAiClient {
         val (cleanAcc, cleanTok) = requireCredentials(accountId, apiToken)
 
         var emittedAny = false
-        val trackingDelta: (String, String) -> Unit = { t, a ->
-            if (t.isNotEmpty() || a.isNotEmpty()) emittedAny = true
-            onDelta(t, a)
+        val splitter = ThinkTagStreamSplitter { t, a ->
+            if (t.isNotEmpty() || a.isNotEmpty()) {
+                emittedAny = true
+                onDelta(t, a)
+            }
+        }
+        val routedDelta: (String, String) -> Unit = { explicitThought, rawContent ->
+            if (explicitThought.isNotEmpty()) {
+                emittedAny = true
+                onDelta(explicitThought, "")
+            }
+            if (rawContent.isNotEmpty()) {
+                splitter.push(rawContent)
+            }
         }
 
         try {
-            executeOpenAiCompatChat(cleanAcc, cleanTok, modelId, messages, trackingDelta)
+            executeOpenAiCompatChat(cleanAcc, cleanTok, modelId, messages, routedDelta)
         } catch (e: ProviderHttpException) {
             if (!emittedAny && (e.code == 400 || e.code == 404 || e.code == 422)) {
-                executeDirectRunChat(cleanAcc, cleanTok, modelId, messages, trackingDelta)
+                executeDirectRunChat(cleanAcc, cleanTok, modelId, messages, routedDelta)
             } else {
                 throw e
             }
+        } finally {
+            splitter.flush()
         }
     }
 
@@ -229,8 +246,9 @@ object CloudflareAiClient {
 
     /**
      * Runs Vision / Image-to-Text on Cloudflare Workers AI.
-     * For `@cf/moondream/moondream3.1-9B-A2B`, uses its official `{task, image, question, reasoning}`
-     * schema so both reasoning trace and answer are returned cleanly.
+     * - `@cf/meta/llama-3.2-11b-vision-instruct`: uses `messages` + base64 data URI (with byte-array
+     *   fallback and automatic one-time Meta license agreement handshake if required by Cloudflare).
+     * - `@cf/llava-hf/llava-1.5-7b-hf`: uses `{ prompt, image: [bytes] }` with raw binary fallback.
      */
     suspend fun runImageToText(
         accountId: String,
@@ -248,47 +266,84 @@ object CloudflareAiClient {
         val b64 = Base64.encodeToString(imageBytes, Base64.NO_WRAP)
         val dataUri = "data:$imageMime;base64,$b64"
 
-        val isMoondream3 = modelId.contains("moondream3", ignoreCase = true)
+        val isLlamaVision = modelId.contains("llama-3.2", ignoreCase = true) &&
+            modelId.contains("vision", ignoreCase = true)
+        val isLlava = modelId.contains("llava", ignoreCase = true)
 
-        val rawResponse = if (isMoondream3) {
-            val moondreamPayload = JSONObject().apply {
-                put("task", "query")
-                put("image", dataUri)
-                put("question", question)
-                put("reasoning", true)
+        fun buildByteArray(): JSONArray {
+            val arr = JSONArray()
+            for (b in imageBytes) arr.put(b.toInt() and 0xFF)
+            return arr
+        }
+
+        val rawResponse = when {
+            isLlamaVision -> {
+                val msgPayload = JSONObject().apply {
+                    put("messages", JSONArray().apply {
+                        put(JSONObject().apply {
+                            put("role", "user")
+                            put("content", question)
+                        })
+                    })
+                    put("image", dataUri)
+                    put("max_tokens", 1024)
+                }
+                executeLlamaVisionWithLicenseHandshake(
+                    accountId = cleanAcc,
+                    apiToken = cleanTok,
+                    modelId = modelId,
+                    primaryPayload = msgPayload,
+                    fallbackPayloadBuilder = {
+                        JSONObject().apply {
+                            put("prompt", question)
+                            put("image", buildByteArray())
+                            put("max_tokens", 1024)
+                        }
+                    },
+                    onStatus = onStatus
+                )
             }
-            try {
-                executeUniversalOrDirectJson(cleanAcc, cleanTok, modelId, moondreamPayload)
-            } catch (e: ProviderHttpException) {
-                if (e.code == 400 || e.code == 422) {
-                    val captionPayload = JSONObject().apply {
-                        put("task", "caption")
-                        put("image", dataUri)
-                        put("caption_length", "normal")
+
+            isLlava -> {
+                val llavaPayload = JSONObject().apply {
+                    put("prompt", question)
+                    put("image", buildByteArray())
+                    put("max_tokens", 768)
+                }
+                try {
+                    executeUniversalOrDirectJson(cleanAcc, cleanTok, modelId, llavaPayload)
+                } catch (e: ProviderHttpException) {
+                    if (e.code == 400 || e.code == 413 || e.code == 422) {
+                        val mediaType = runCatching { imageMime.toMediaType() }.getOrDefault(OCTET_MEDIA)
+                        val req = Request.Builder()
+                            .url(runUrl(cleanAcc, modelId))
+                            .header("Authorization", "Bearer $cleanTok")
+                            .post(imageBytes.toRequestBody(mediaType))
+                            .build()
+                        executeTextCall(req)
+                    } else {
+                        throw e
                     }
-                    executeUniversalOrDirectJson(cleanAcc, cleanTok, modelId, captionPayload)
-                } else {
-                    throw e
                 }
             }
-        } else {
-            val primaryPayload = JSONObject().apply {
-                put("prompt", question)
-                put("image", dataUri)
-            }
-            try {
-                executeUniversalOrDirectJson(cleanAcc, cleanTok, modelId, primaryPayload)
-            } catch (e: ProviderHttpException) {
-                if (e.code == 400 || e.code == 422) {
-                    val byteArr = JSONArray()
-                    for (b in imageBytes) byteArr.put(b.toInt() and 0xFF)
-                    val fallbackPayload = JSONObject().apply {
-                        put("prompt", question)
-                        put("image", byteArr)
+
+            else -> {
+                val primaryPayload = JSONObject().apply {
+                    put("prompt", question)
+                    put("image", dataUri)
+                }
+                try {
+                    executeUniversalOrDirectJson(cleanAcc, cleanTok, modelId, primaryPayload)
+                } catch (e: ProviderHttpException) {
+                    if (e.code == 400 || e.code == 422) {
+                        val fallbackPayload = JSONObject().apply {
+                            put("prompt", question)
+                            put("image", buildByteArray())
+                        }
+                        executeUniversalOrDirectJson(cleanAcc, cleanTok, modelId, fallbackPayload)
+                    } else {
+                        throw e
                     }
-                    executeUniversalOrDirectJson(cleanAcc, cleanTok, modelId, fallbackPayload)
-                } else {
-                    throw e
                 }
             }
         }
@@ -296,6 +351,49 @@ object CloudflareAiClient {
         val (thought, answer) = extractTextFromJsonResponse(rawResponse)
             ?: throw IOException("Vision model returned no text description.")
         thought to answer.ifBlank { "No text description returned." }
+    }
+
+    private fun executeLlamaVisionWithLicenseHandshake(
+        accountId: String,
+        apiToken: String,
+        modelId: String,
+        primaryPayload: JSONObject,
+        fallbackPayloadBuilder: () -> JSONObject,
+        onStatus: (String) -> Unit
+    ): String {
+        fun tryRun(): String {
+            return try {
+                executeUniversalOrDirectJson(accountId, apiToken, modelId, primaryPayload)
+            } catch (e: ProviderHttpException) {
+                if (e.code == 400 || e.code == 422) {
+                    executeUniversalOrDirectJson(accountId, apiToken, modelId, fallbackPayloadBuilder())
+                } else {
+                    throw e
+                }
+            }
+        }
+
+        return try {
+            tryRun()
+        } catch (e: ProviderHttpException) {
+            val msg = e.message.orEmpty()
+            val needsLicenseAgree = (e.code == 403 || e.code == 400) &&
+                (msg.contains("agree", ignoreCase = true) || msg.contains("license", ignoreCase = true))
+            if (needsLicenseAgree) {
+                onStatus("Activating Llama 3.2 Vision license on Cloudflare…")
+                runCatching {
+                    postJsonText(
+                        runUrl(accountId, modelId),
+                        apiToken,
+                        JSONObject().put("prompt", "agree")
+                    )
+                }
+                onStatus("Analyzing image on Cloudflare AI…")
+                tryRun()
+            } else {
+                throw e
+            }
+        }
     }
 
     suspend fun runTranslation(
@@ -349,13 +447,13 @@ object CloudflareAiClient {
         val inputObj = JSONObject().apply {
             put("prompt", cleanPrompt)
             when {
-                modelId.equals("klingai/kling-v4-image", ignoreCase = true) -> {
-                    put("aspect_ratio", "1:1")
-                    put("resolution", "2k")
+                modelId.contains("flux-1-schnell", ignoreCase = true) -> {
+                    put("steps", 4)
                 }
-                modelId.equals("google/nano-banana-2.1", ignoreCase = true) ||
-                    modelId.equals("bytedance/seedream-5.5", ignoreCase = true) -> {
-                    put("aspect_ratio", "1:1")
+                modelId.contains("lucid-origin", ignoreCase = true) ||
+                    modelId.contains("phoenix", ignoreCase = true) -> {
+                    put("width", 1024)
+                    put("height", 1024)
                 }
             }
             if (sourceImage != null) {
@@ -405,14 +503,8 @@ object CloudflareAiClient {
 
         val cleanPrompt = promptText.trim().ifBlank { "Cinematic smooth motion shot" }
         val inputObj = JSONObject().apply {
-            if (modelId.equals("google/gemini-omni-1.2-flash", ignoreCase = true)) {
-                put("text", cleanPrompt)
-                put("aspect_ratio", "16:9")
-                put("resolution", "720p")
-            } else {
-                put("prompt", cleanPrompt)
-                put("aspect_ratio", "16:9")
-            }
+            put("prompt", cleanPrompt)
+            put("aspect_ratio", "16:9")
             if (referenceImage != null) {
                 val (bytes, mime) = referenceImage
                 val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
@@ -450,23 +542,34 @@ object CloudflareAiClient {
         val (cleanAcc, cleanTok) = requireCredentials(accountId, apiToken)
         onStatus("Synthesizing audio on Cloudflare AI…")
 
+        val cleanText = promptText.trim()
         val inputObj = JSONObject().apply {
-            put("text", promptText.trim())
             when {
-                modelId.contains("minimax", ignoreCase = true) -> {
-                    put("format", "mp3")
-                    if (voiceId.isNotBlank()) put("voice_id", voiceId.trim())
+                modelId.contains("melotts", ignoreCase = true) -> {
+                    put("prompt", cleanText)
+                    val lang = if (languageMode == TtsLanguageMode.MANUAL && languageCode.isNotBlank()) {
+                        languageCode.trim().lowercase(Locale.US)
+                    } else {
+                        "en"
+                    }
+                    put("lang", lang)
                 }
-                modelId.contains("eleven", ignoreCase = true) -> {
-                    put("output_format", "mp3_44100_128")
-                    if (voiceId.isNotBlank()) put("voice_id", voiceId.trim())
+
+                modelId.contains("aura", ignoreCase = true) -> {
+                    put("text", cleanText)
+                    put("encoding", "mp3")
+                    if (voiceId.isNotBlank()) {
+                        put("speaker", voiceId.trim().lowercase(Locale.US))
+                    }
                 }
+
                 else -> {
+                    put("text", cleanText)
                     if (voiceId.isNotBlank()) put("voice", voiceId.trim())
+                    if (languageMode == TtsLanguageMode.MANUAL && languageCode.isNotBlank()) {
+                        put("language", languageCode.trim())
+                    }
                 }
-            }
-            if (languageMode == TtsLanguageMode.MANUAL && languageCode.isNotBlank()) {
-                put("language", languageCode.trim())
             }
         }
 
@@ -506,13 +609,18 @@ object CloudflareAiClient {
         val safeMime = audioMime.ifBlank { "audio/mp4" }
         val b64 = Base64.encodeToString(audioBytes, Base64.NO_WRAP)
         val dataUri = "data:$safeMime;base64,$b64"
+        val isNova = modelId.contains("nova", ignoreCase = true)
 
         val rawText = if (isNativeWorkersAiModel(modelId)) {
-            // Native @cf/openai/whisper* models accept raw binary or base64 audio JSON
+            val targetUrl = if (isNova) {
+                "${runUrl(cleanAcc, modelId)}?detect_language=true&smart_format=true&punctuate=true"
+            } else {
+                runUrl(cleanAcc, modelId)
+            }
             try {
                 val mediaType = runCatching { safeMime.toMediaType() }.getOrDefault(OCTET_MEDIA)
                 val request = Request.Builder()
-                    .url(runUrl(cleanAcc, modelId))
+                    .url(targetUrl)
                     .header("Authorization", "Bearer $cleanTok")
                     .post(audioBytes.toRequestBody(mediaType))
                     .build()
@@ -521,7 +629,7 @@ object CloudflareAiClient {
                 if (e.code == 400 || e.code == 415 || e.code == 422) {
                     val payload = JSONObject().apply {
                         put("audio", b64)
-                        if (promptHint.isNotBlank()) put("initial_prompt", promptHint)
+                        if (promptHint.isNotBlank() && !isNova) put("initial_prompt", promptHint)
                     }
                     executeUniversalOrDirectJson(cleanAcc, cleanTok, modelId, payload)
                 } else {
@@ -529,49 +637,42 @@ object CloudflareAiClient {
                 }
             }
         } else {
-            // Partner STT models (gpt-4o-transcribe, elevenlabs/scribe-v3, xai/grok-stt)
-            val primaryKey = if (modelId.contains("gpt-4o", ignoreCase = true)) "file" else "audio"
             val primaryInput = JSONObject().apply {
-                put(primaryKey, dataUri)
-                if (promptHint.isNotBlank() && modelId.contains("gpt-4o", ignoreCase = true)) {
-                    put("prompt", promptHint)
-                }
+                put("audio", dataUri)
+                if (promptHint.isNotBlank()) put("prompt", promptHint)
             }
-            try {
-                executeUniversalOrDirectJson(cleanAcc, cleanTok, modelId, primaryInput)
-            } catch (e: ProviderHttpException) {
-                if (e.code == 400 || e.code == 422) {
-                    val altKey = if (primaryKey == "file") "audio" else "file"
-                    val altInput = JSONObject().apply { put(altKey, dataUri) }
-                    executeUniversalOrDirectJson(cleanAcc, cleanTok, modelId, altInput)
-                } else {
-                    throw e
-                }
-            }
+            executeUniversalOrDirectJson(cleanAcc, cleanTok, modelId, primaryInput)
         }
 
-        val root = runCatching { JSONObject(rawText) }.getOrNull()
-        val resultObj = root?.optJSONObject("result") ?: root
-        val transcript = resultObj?.optNullableString("text")
-            ?.ifEmpty { resultObj.optNullableString("transcript") }
-            ?.ifEmpty { resultObj.optNullableString("transcription") }
-            ?.ifEmpty { resultObj.optJSONObject("output")?.optNullableString("text").orEmpty() }
-            ?.ifEmpty { root?.optNullableString("result").orEmpty() }
-            ?: rawText.trim()
-
+        val transcript = extractTranscriptFromJson(rawText)
         if (transcript.isBlank()) throw IOException("Speech model returned an empty transcript.")
         transcript
     }
 
+    internal fun extractTranscriptFromJson(rawText: String): String {
+        val root = runCatching { JSONObject(rawText) }.getOrNull() ?: return rawText.trim()
+        val resultObj = root.optJSONObject("result") ?: root
+
+        // Deepgram Nova-3 shape: result.results.channels[0].alternatives[0].transcript
+        val deepgramTranscript = resultObj.optJSONObject("results")
+            ?.optJSONArray("channels")
+            ?.optJSONObject(0)
+            ?.optJSONArray("alternatives")
+            ?.optJSONObject(0)
+            ?.optNullableString("transcript")
+            .orEmpty()
+        if (deepgramTranscript.isNotBlank()) return deepgramTranscript.trim()
+
+        return resultObj.optNullableString("text")
+            .ifEmpty { resultObj.optNullableString("transcript") }
+            .ifEmpty { resultObj.optNullableString("transcription") }
+            .ifEmpty { resultObj.optJSONObject("output")?.optNullableString("text").orEmpty() }
+            .ifEmpty { root.optNullableString("result") }
+            .trim()
+    }
+
     private enum class MediaKind { IMAGE, VIDEO, AUDIO }
 
-    /**
-     * Core JSON execution with automatic partner routing and schema adaptation:
-     * - Native `@cf/` / `@hf/` models: direct `POST /ai/run/{modelId}`.
-     * - Partner models: universal `POST /ai/run` with `{ "model": ..., "input": ... }`.
-     * - Auto-recovers if Cloudflare asks for `"model,fields"` (`{ "model": ..., "fields": ... }`)
-     *   or falls back to direct path if `/ai/run` returns 404/405.
-     */
     private fun executeUniversalOrDirectJson(
         accountId: String,
         apiToken: String,
@@ -594,7 +695,6 @@ object CloudflareAiClient {
             }
         }
 
-        // Partner model: hit universal POST /ai/run with { model, input } FIRST
         val inputEnvelope = JSONObject().apply {
             put("model", modelId)
             put("input", inputObj)
@@ -670,7 +770,6 @@ object CloudflareAiClient {
             }
         }
 
-        // Partner model: universal POST /ai/run with { model, input } FIRST
         val inputEnvelope = JSONObject().apply {
             put("model", modelId)
             put("input", inputObj)
@@ -799,7 +898,6 @@ object CloudflareAiClient {
         val result = root.optJSONObject("result") ?: root
         val nestedOutput = result.optJSONObject("output") ?: result.optJSONObject("data")
 
-        // Handle async polling URL if a partner provider returns an async job status URL
         val pollUrl = result.optNullableString("poll_url")
             .ifEmpty { result.optNullableString("status_url") }
             .ifEmpty { nestedOutput?.optNullableString("poll_url").orEmpty() }
@@ -829,7 +927,6 @@ object CloudflareAiClient {
             throw IOException("Cloudflare generation timed out while polling.")
         }
 
-        // 1. Direct HTTPS URL candidates
         val mediaUrl = findFirstUrl(result, nestedOutput)
         if (mediaUrl.isNotBlank()) {
             if (!isSafePublicHttpsUrl(mediaUrl)) {
@@ -852,7 +949,6 @@ object CloudflareAiClient {
             }
         }
 
-        // 2. Direct base64 or hex-encoded binary fields
         val b64Candidate = findFirstInlineMedia(result, nestedOutput, expectedKind)
         if (b64Candidate.isNotBlank()) {
             val cleaned = b64Candidate.substringAfter("base64,", b64Candidate).trim()
@@ -1012,8 +1108,10 @@ object CloudflareAiClient {
 
     private fun parseInlineTranslationDirective(prompt: String): Pair<String, String?> {
         val trimmed = prompt.trim()
-        val match = Regex("""^(?:translate\s+)?to\s+([A-Za-z]+)\s*[:\-]\s*(.+)$""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
-            .find(trimmed)
+        val match = Regex(
+            """^(?:translate\s+)?to\s+([A-Za-z]+)\s*[:\-]\s*(.+)$""",
+            setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+        ).find(trimmed)
         return if (match != null) {
             match.groupValues[2].trim() to match.groupValues[1].trim()
         } else {
@@ -1026,36 +1124,115 @@ object CloudflareAiClient {
 
     private fun isSafePublicHttpsUrl(raw: String): Boolean {
         val parsed = raw.trim().toHttpUrlOrNull() ?: return false
-        if (!parsed.isHttps) return false
+        if (parsed.scheme != "https") return false
         val host = parsed.host.lowercase(Locale.US)
-        if (host.isBlank() || host == "localhost" || host == "127.0.0.1" || host == "::1" ||
-            host.startsWith("10.") || host.startsWith("192.168.") || host.startsWith("169.254.")
+        if (host.isBlank() || host == "localhost" || host.endsWith(".local")) return false
+        if (host.startsWith("127.") || host.startsWith("10.") || host.startsWith("192.168.") ||
+            host.startsWith("169.254.") || host == "::1" || host.startsWith("fc") || host.startsWith("fd")
         ) {
             return false
+        }
+        if (host.startsWith("172.")) {
+            val second = host.split('.').getOrNull(1)?.toIntOrNull()
+            if (second != null && second in 16..31) return false
         }
         return true
     }
 
-    private fun JSONObject.optNullableString(key: String): String {
-        if (!has(key) || isNull(key)) return ""
-        return optString(key, "")
+    private fun parseError(raw: String, code: Int): String {
+        val detail = runCatching {
+            val root = JSONObject(raw)
+            val errors = root.optJSONArray("errors")
+            if (errors != null && errors.length() > 0) {
+                errors.optJSONObject(0)?.optNullableString("message").orEmpty()
+            } else {
+                root.optJSONObject("error")?.optNullableString("message")
+                    ?: root.optNullableString("message")
+            }
+        }.getOrDefault("")
+        return when {
+            code == 401 || code == 403 ->
+                "Cloudflare credentials rejected ($code). Verify your Account ID and Workers AI API Token."
+            detail.isNotBlank() -> "Cloudflare AI ($code): $detail"
+            else -> "Cloudflare AI error ($code). Verify your Account ID, API Token, and model availability."
+        }
     }
 
-    private fun parseError(raw: String, code: Int): String {
-        val extracted = runCatching {
-            val root = JSONObject(raw)
-            root.optJSONArray("errors")?.optJSONObject(0)?.optString("message")?.takeIf { it.isNotBlank() }
-                ?: root.optJSONObject("error")?.optString("message")?.takeIf { it.isNotBlank() }
-                ?: root.optString("message").takeIf { it.isNotBlank() }
-        }.getOrNull()
+    private fun JSONObject.optNullableString(key: String): String {
+        if (!has(key) || isNull(key)) return ""
+        return optString(key, "").takeUnless { it == "null" }.orEmpty()
+    }
+}
 
-        return when {
-            code == 402 -> "Cloudflare AI (402): This partner model requires Cloudflare AI Gateway billing credits. Native @cf/... models work on the free daily tier — you can add any @cf/... model in Models."
-            !extracted.isNullOrBlank() -> "Cloudflare AI ($code): $extracted"
-            code == 401 || code == 403 -> "Cloudflare AI ($code): Check your Account ID and Workers AI API Token."
-            code == 404 -> "Cloudflare AI (404): Model not found or not enabled on your Cloudflare account."
-            code == 429 -> "Cloudflare AI (429): Rate limit reached. Wait a moment and retry."
-            else -> "Cloudflare AI request failed (HTTP $code)."
+/**
+ * Streaming splitter that cleanly routes `<think>...</think>` blocks emitted by Qwen QwQ / Qwen 3
+ * into the collapsible thought accordion without leaking raw tags into the main answer.
+ */
+internal class ThinkTagStreamSplitter(
+    private val emit: (thoughtChunk: String, answerChunk: String) -> Unit
+) {
+    private val buffer = StringBuilder()
+    private var inThink = false
+
+    fun push(chunk: String) {
+        if (chunk.isEmpty()) return
+        buffer.append(chunk)
+        drain(finalFlush = false)
+    }
+
+    fun flush() {
+        drain(finalFlush = true)
+    }
+
+    private fun drain(finalFlush: Boolean) {
+        while (buffer.isNotEmpty()) {
+            val text = buffer.toString()
+            if (!inThink) {
+                val openIdx = text.indexOf(OPEN_TAG)
+                if (openIdx >= 0) {
+                    if (openIdx > 0) emit("", text.substring(0, openIdx))
+                    buffer.delete(0, openIdx + OPEN_TAG.length)
+                    inThink = true
+                } else {
+                    val keep = if (finalFlush) 0 else partialTagSuffixLength(text, OPEN_TAG)
+                    val emitLen = text.length - keep
+                    if (emitLen > 0) {
+                        emit("", text.substring(0, emitLen))
+                        buffer.delete(0, emitLen)
+                    } else {
+                        break
+                    }
+                }
+            } else {
+                val closeIdx = text.indexOf(CLOSE_TAG)
+                if (closeIdx >= 0) {
+                    if (closeIdx > 0) emit(text.substring(0, closeIdx), "")
+                    buffer.delete(0, closeIdx + CLOSE_TAG.length)
+                    inThink = false
+                } else {
+                    val keep = if (finalFlush) 0 else partialTagSuffixLength(text, CLOSE_TAG)
+                    val emitLen = text.length - keep
+                    if (emitLen > 0) {
+                        emit(text.substring(0, emitLen), "")
+                        buffer.delete(0, emitLen)
+                    } else {
+                        break
+                    }
+                }
+            }
         }
+    }
+
+    private fun partialTagSuffixLength(text: String, tag: String): Int {
+        val maxCheck = minOf(text.length, tag.length - 1)
+        for (len in maxCheck downTo 1) {
+            if (text.endsWith(tag.substring(0, len))) return len
+        }
+        return 0
+    }
+
+    companion object {
+        private const val OPEN_TAG = "<think>"
+        private const val CLOSE_TAG = "</think>"
     }
 }

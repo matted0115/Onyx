@@ -383,7 +383,6 @@ class GenerationCoordinator private constructor(private val appContext: Context)
     private fun registerJob(threadId: String, job: Job, modelLabel: String) {
         activeJobs[threadId] = job
         _activeThreadIds.update { it + threadId }
-        syncBackgroundService("Generating with $modelLabel…")
 
         job.invokeOnCompletion {
             if (activeJobs.remove(threadId, job)) {
@@ -482,6 +481,28 @@ class GenerationCoordinator private constructor(private val appContext: Context)
                     TIMEOUT_DEEP_MS
                 else -> TIMEOUT_STANDARD_MS
             }
+
+            // Pre-flight check required media before starting the foreground service or network I/O
+            when (activeTask) {
+                ModelTask.VISION -> {
+                    if (findLatestAttachment(history, AttachmentType.IMAGE) == null) {
+                        throw IllegalStateException("Attach a photo using the Photo button before asking this Vision model to analyze it.")
+                    }
+                }
+                ModelTask.IMAGE_TO_IMAGE -> {
+                    if (findLatestAttachment(history, AttachmentType.IMAGE) == null) {
+                        throw IllegalStateException("Attach a source photo first to edit with ${settings.effectiveDisplayName}.")
+                    }
+                }
+                ModelTask.STT -> {
+                    if (findLatestAttachment(history, AttachmentType.AUDIO) == null) {
+                        throw IllegalStateException("Tap the Mic button to record or attach an audio file first to transcribe.")
+                    }
+                }
+                else -> Unit
+            }
+
+            syncBackgroundService("Generating with ${settings.effectiveShortName}…")
 
             var generatedAttachment: AttachmentItem? = null
 

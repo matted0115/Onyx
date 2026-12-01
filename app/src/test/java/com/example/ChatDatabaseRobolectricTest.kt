@@ -141,4 +141,34 @@ class ChatDatabaseRobolectricTest {
         assertEquals(1, filtered.size)
         assertEquals("@cf/meta/llama-3.3-70b-instruct-fp8-fast", filtered.first().modelId)
     }
+
+    @Test
+    fun cloudflareTranscriptExtractorHandlesDeepgramNova3AndWhisperSchemas() {
+        val nova3Json = """
+            {
+              "success": true,
+              "result": {
+                "results": {
+                  "channels": [
+                    {
+                      "alternatives": [
+                        { "transcript": "Hello from Deepgram Nova 3 on Workers AI." }
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+        """.trimIndent()
+        assertEquals(
+            "Hello from Deepgram Nova 3 on Workers AI.",
+            com.example.ai.CloudflareAiClient.extractTranscriptFromJson(nova3Json)
+        )
+
+        val whisperJson = """{"success":true,"result":{"text":"Transcribed cleanly by Whisper Turbo."}}"""
+        assertEquals(
+            "Transcribed cleanly by Whisper Turbo.",
+            com.example.ai.CloudflareAiClient.extractTranscriptFromJson(whisperJson)
+        )
+    }
 }

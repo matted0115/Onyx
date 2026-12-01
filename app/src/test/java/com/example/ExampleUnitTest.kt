@@ -1,12 +1,16 @@
 package com.example
 
 import com.example.ai.CloudflareAiClient
+import com.example.ai.ThinkTagStreamSplitter
 import com.example.data.export.CodeFileExporter
 import com.example.data.media.MediaProcessor
 import com.example.data.model.AiModelOption
+import com.example.data.model.AttachmentItem
+import com.example.data.model.AttachmentType
 import com.example.data.model.ChatSettings
 import com.example.data.model.CustomCloudflareModel
 import com.example.data.model.CustomCloudflareModelCatalog
+import com.example.data.model.MediaRequirementValidator
 import com.example.data.model.ModelCapability
 import com.example.data.model.ModelProvider
 import com.example.data.model.ModelTask
@@ -15,13 +19,17 @@ import com.example.data.model.TtsLanguageMode
 import com.example.data.preferences.ApiKeysConfig
 import com.example.ui.markdown.CalloutKind
 import com.example.ui.markdown.MarkdownBlock
+import com.example.ui.markdown.TableAlignment
 import com.example.ui.markdown.formatMathExpression
+import com.example.ui.markdown.formatTableAsMarkdown
 import com.example.ui.markdown.isSafeWebUrl
 import com.example.ui.markdown.parseMarkdownBlocks
 import com.example.ui.markdown.parseMarkdownDocument
 import com.example.ui.markdown.stabilizeStreamingInline
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -66,67 +74,105 @@ class ExampleUnitTest {
 
         assertFalse(AiModelOption.GEMINI_3_8_FLASH_TTS.supportsThinking)
         assertFalse(AiModelOption.SARVAM_BULBUL_V4.supportsThinking)
-        assertFalse(AiModelOption.CF_SEEDREAM_5_5.supportsThinking)
+        assertFalse(AiModelOption.CF_FLUX_1_SCHNELL.supportsThinking)
         assertFalse(AiModelOption.CF_M2M100_1_2B.supportsThinking)
     }
 
     @Test
-    fun modelCatalogRemovesPaidBillingModelsAndMigratesSafely() {
+    fun modelCatalogShipsVerifiedFreeNativeCloudflareModelsAndMigratesLegacyIds() {
         assertEquals(6, AiModelOption.entries.count { it.provider == ModelProvider.GEMINI })
         assertEquals(3, AiModelOption.entries.count { it.provider == ModelProvider.SARVAM })
-        assertEquals(15, AiModelOption.entries.count { it.provider == ModelProvider.CLOUDFLARE })
+        assertEquals(16, AiModelOption.entries.count { it.provider == ModelProvider.CLOUDFLARE })
         assertEquals(1, AiModelOption.entries.count { it.provider == ModelProvider.CUSTOM })
-        assertEquals(25, AiModelOption.entries.size)
+        assertEquals(26, AiModelOption.entries.size)
 
-        val expectedCloudflareIds = setOf(
-            "@cf/moondream/moondream3.1-9B-A2B",
-            "@cf/meta/m2m100-1.2b",
-            "bytedance/seedream-5.5",
-            "klingai/kling-v4-image",
-            "openai/gpt-image-2.6-sunburst",
-            "google/nano-banana-2.1",
-            "black-forest-labs/flux-fill-pro",
-            "bytedance/seedance-1.5-pro",
-            "google/gemini-omni-1.2-flash",
-            "kwaivgi/kling-v2.6",
-            "minimax/speech-2.6-turbo",
-            "elevenlabs/eleven-v3",
-            "elevenlabs/scribe-v3",
-            "xai/grok-stt",
-            "openai/gpt-4o-transcribe"
+        val cfModels = AiModelOption.entries.filter { it.provider == ModelProvider.CLOUDFLARE }
+        // Every built-in Cloudflare model MUST be a free-tier native @cf/ model
+        assertTrue(cfModels.all { it.modelId.startsWith("@cf/") })
+        // Deprecated DeepSeek R1 must NOT exist in built-in models or quick-add presets
+        assertFalse(cfModels.any { it.modelId.contains("deepseek", ignoreCase = true) })
+        assertFalse(
+            CustomCloudflareModelCatalog.quickAddPresets.any {
+                it.modelId.contains("deepseek", ignoreCase = true)
+            }
         )
-        val actualCloudflareIds = AiModelOption.entries
-            .filter { it.provider == ModelProvider.CLOUDFLARE }
-            .map { it.modelId }
-            .toSet()
-        assertEquals(expectedCloudflareIds, actualCloudflareIds)
 
-        // Removed paid-credit chat models migrate cleanly to Gemini 3.8 Flash
+        // Legacy removed paid/deprecated IDs migrate cleanly to active free equivalents
         assertEquals(AiModelOption.GEMINI_3_8_FLASH, AiModelOption.fromModelId("openai/gpt-6.2-sol"))
         assertEquals(AiModelOption.GEMINI_3_8_FLASH, AiModelOption.fromModelId("anthropic/claude-fable-5.2"))
-        assertEquals(AiModelOption.GEMINI_3_8_FLASH, AiModelOption.fromModelId("@cf/cloudflare/clairic-flash"))
-        assertEquals(AiModelOption.GEMINI_3_8_FLASH, AiModelOption.fromModelId("meta/muse-ember-1.0"))
-
-        assertTrue(AiModelOption.entries.any { it.capability == ModelCapability.CHAT })
-        assertTrue(AiModelOption.entries.any { it.capability == ModelCapability.IMAGE })
-        assertTrue(AiModelOption.entries.any { it.capability == ModelCapability.VIDEO })
-        assertTrue(AiModelOption.entries.any { it.capability == ModelCapability.AUDIO })
-        assertTrue(AiModelOption.entries.any { it.task == ModelTask.STT })
-        assertTrue(AiModelOption.entries.any { it.task == ModelTask.TRANSLATION })
-        assertTrue(AiModelOption.entries.any { it.task == ModelTask.IMAGE_TO_IMAGE })
+        assertEquals(AiModelOption.CF_QWEN_QWQ_32B, AiModelOption.fromModelId("@cf/deepseek-ai/deepseek-r1-distill-qwen-32b"))
+        assertEquals(AiModelOption.CF_LLAMA_3_2_11B_VISION, AiModelOption.fromModelId("@cf/moondream/moondream3.1-9B-A2B"))
+        assertEquals(AiModelOption.CF_FLUX_1_SCHNELL, AiModelOption.fromModelId("bytedance/seedream-5.5"))
+        assertEquals(AiModelOption.CF_FLUX_1_SCHNELL, AiModelOption.fromModelId("klingai/kling-v4-image"))
+        assertEquals(AiModelOption.CF_DEEPGRAM_AURA_1, AiModelOption.fromModelId("elevenlabs/eleven-v3"))
+        assertEquals(AiModelOption.CF_WHISPER_LARGE_V3_TURBO, AiModelOption.fromModelId("openai/gpt-4o-transcribe"))
 
         val defaults = ChatSettings()
         assertEquals(TtsLanguageMode.AUTO, defaults.ttsLanguageMode)
         assertEquals("", defaults.ttsLanguageCode)
         assertEquals("", defaults.ttsVoiceId)
         assertFalse(defaults.hasCustomTtsSelection)
+        // Video tab hidden by default when no Video models exist, shown once a custom Video model is added
+        assertEquals(
+            listOf(ModelCapability.CHAT, ModelCapability.IMAGE, ModelCapability.AUDIO),
+            defaults.visibleCapabilities
+        )
+        val withCustomVideo = defaults.copy(
+            customCloudflareModels = listOf(
+                CustomCloudflareModel("custom/demo-video", "Demo Video", ModelTask.TEXT_TO_VIDEO)
+            )
+        )
+        assertEquals(ModelCapability.entries, withCustomVideo.visibleCapabilities)
+    }
+
+    @Test
+    fun mediaRequirementValidatorPreventsMissingMediaCrashesForVisionAndStt() {
+        val samplePhoto = AttachmentItem("1", AttachmentType.IMAGE, "photo.jpg", "image/jpeg", "/tmp/p.jpg", 1024)
+        val sampleAudio = AttachmentItem("2", AttachmentType.AUDIO, "clip.m4a", "audio/mp4", "/tmp/a.m4a", 2048)
+
+        // Vision & Image Edit require an image
+        assertNotNull(MediaRequirementValidator.missingMediaMessage(ModelTask.VISION, emptyList(), emptyList()))
+        assertNotNull(MediaRequirementValidator.missingMediaMessage(ModelTask.VISION, listOf(sampleAudio), emptyList()))
+        assertNull(MediaRequirementValidator.missingMediaMessage(ModelTask.VISION, listOf(samplePhoto), emptyList()))
+        assertNull(MediaRequirementValidator.missingMediaMessage(ModelTask.VISION, emptyList(), listOf(samplePhoto)))
+        assertNotNull(MediaRequirementValidator.missingMediaMessage(ModelTask.IMAGE_TO_IMAGE, emptyList(), emptyList()))
+        assertNull(MediaRequirementValidator.missingMediaMessage(ModelTask.IMAGE_TO_IMAGE, listOf(samplePhoto), emptyList()))
+
+        // STT requires audio
+        assertNotNull(MediaRequirementValidator.missingMediaMessage(ModelTask.STT, emptyList(), emptyList()))
+        assertNotNull(MediaRequirementValidator.missingMediaMessage(ModelTask.STT, listOf(samplePhoto), emptyList()))
+        assertNull(MediaRequirementValidator.missingMediaMessage(ModelTask.STT, listOf(sampleAudio), emptyList()))
+        assertNull(MediaRequirementValidator.missingMediaMessage(ModelTask.STT, emptyList(), listOf(sampleAudio)))
+
+        // Chat, TTS, Translation, Text-to-Image never require media
+        assertNull(MediaRequirementValidator.missingMediaMessage(ModelTask.CHAT, emptyList(), emptyList()))
+        assertNull(MediaRequirementValidator.missingMediaMessage(ModelTask.TTS, emptyList(), emptyList()))
+        assertNull(MediaRequirementValidator.missingMediaMessage(ModelTask.TEXT_TO_IMAGE, emptyList(), emptyList()))
+        assertNull(MediaRequirementValidator.missingMediaMessage(ModelTask.TRANSLATION, emptyList(), emptyList()))
+    }
+
+    @Test
+    fun thinkTagStreamSplitterHandlesSplitTagsAcrossArbitraryChunkBoundaries() {
+        val thoughts = StringBuilder()
+        val answers = StringBuilder()
+        val splitter = ThinkTagStreamSplitter { t, a ->
+            thoughts.append(t)
+            answers.append(a)
+        }
+
+        val chunks = listOf("<thi", "nk>Step 1: ", "reason carefully</th", "ink>Final ", "answer!")
+        chunks.forEach { splitter.push(it) }
+        splitter.flush()
+
+        assertEquals("Step 1: reason carefully", thoughts.toString())
+        assertEquals("Final answer!", answers.toString())
     }
 
     @Test
     fun customCloudflareModelValidationCodecAndRoutingWorkCorrectly() {
         assertTrue(CustomCloudflareModelCatalog.isValidModelId("@cf/meta/llama-3.3-70b-instruct-fp8-fast"))
         assertTrue(CustomCloudflareModelCatalog.isValidModelId("@hf/thebloke/mistral-7b-instruct-v0.1-awq"))
-        assertTrue(CustomCloudflareModelCatalog.isValidModelId("bytedance/seedream-5.5"))
+        assertTrue(CustomCloudflareModelCatalog.isValidModelId("@cf/openai/whisper"))
 
         // Block path traversal, query injection, spaces, or empty values
         assertFalse(CustomCloudflareModelCatalog.isValidModelId(""))
@@ -137,24 +183,25 @@ class ExampleUnitTest {
         assertFalse(CustomCloudflareModelCatalog.isValidModelId("@cf//meta/llama"))
 
         assertTrue(CloudflareAiClient.isNativeWorkersAiModel("@cf/meta/m2m100-1.2b"))
-        assertTrue(CloudflareAiClient.isNativeWorkersAiModel("@cf/moondream/moondream3.1-9B-A2B"))
+        assertTrue(CloudflareAiClient.isNativeWorkersAiModel("@cf/deepgram/aura-1"))
         assertTrue(CloudflareAiClient.isNativeWorkersAiModel("@hf/google/gemma-7b-it"))
-        assertFalse(CloudflareAiClient.isNativeWorkersAiModel("bytedance/seedream-5.5"))
         assertFalse(CloudflareAiClient.isNativeWorkersAiModel("openai/gpt-image-2.6-sunburst"))
-        assertFalse(CloudflareAiClient.isNativeWorkersAiModel("elevenlabs/eleven-v3"))
 
-        assertEquals("Llama 3.3 70B Instruct FP8 Fast", CustomCloudflareModelCatalog.deriveDisplayName("@cf/meta/llama-3.3-70b-instruct-fp8-fast"))
+        assertEquals(
+            "Llama 3.3 70B Instruct FP8 Fast",
+            CustomCloudflareModelCatalog.deriveDisplayName("@cf/meta/llama-3.3-70b-instruct-fp8-fast")
+        )
 
         val sample = listOf(
-            CustomCloudflareModel("@cf/qwen/qwq-32b", "Qwen QwQ 32B", ModelTask.CHAT),
-            CustomCloudflareModel("@cf/black-forest-labs/flux-1-schnell", "FLUX.1 Schnell", ModelTask.TEXT_TO_IMAGE)
+            CustomCloudflareModel("@cf/meta/llama-3.1-8b-instruct-fast", "Llama 3.1 8B Fast", ModelTask.CHAT),
+            CustomCloudflareModel("@cf/stabilityai/stable-diffusion-xl-base-1.0", "SDXL Base 1.0", ModelTask.TEXT_TO_IMAGE)
         )
         val settings = ChatSettings(
             customCloudflareModels = sample,
-            activeCustomCloudflareModelId = "@cf/qwen/qwq-32b"
+            activeCustomCloudflareModelId = "@cf/meta/llama-3.1-8b-instruct-fast"
         )
-        assertEquals("@cf/qwen/qwq-32b", settings.effectiveModelId)
-        assertEquals("Qwen QwQ 32B", settings.effectiveDisplayName)
+        assertEquals("@cf/meta/llama-3.1-8b-instruct-fast", settings.effectiveModelId)
+        assertEquals("Llama 3.1 8B Fast", settings.effectiveDisplayName)
         assertEquals(ModelProvider.CLOUDFLARE, settings.effectiveProvider)
         assertEquals(ModelTask.CHAT, settings.effectiveTask)
         assertFalse(settings.effectiveSupportsThinking)
@@ -203,26 +250,29 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun markdownParsesMathCalloutsNestedListsAndStabilizesStreaming() {
+    fun markdownParsesTaskListsTableAlignmentsCalloutsMathAndStabilizesStreaming() {
         val md = """
-            > [!TIP]
-            > Use native `@cf/` models for free daily neurons.
+            > [!CAUTION]
+            > Keep your API keys private.
 
             $$
             E = m c^2 + \frac{1}{2} \alpha
             $$
 
-            - Parent item
-              - Nested child item
-                - Deep child item
+            - [x] Ship free native models
+            - [ ] Add custom preset
+              - Nested bullet
+
+            | Model | Speed | Cost |
+            | :--- | :---: | ---: |
+            | Llama 3.3 | Fast | Free |
         """.trimIndent()
 
         val blocks = parseMarkdownBlocks(md)
-        assertEquals(3, blocks.size)
+        assertEquals(4, blocks.size)
 
         val callout = blocks[0] as MarkdownBlock.Blockquote
-        assertEquals(CalloutKind.TIP, callout.kind)
-        assertTrue(callout.text.contains("native"))
+        assertEquals(CalloutKind.CAUTION, callout.kind)
 
         val math = blocks[1] as MarkdownBlock.MathBlock
         val formatted = formatMathExpression(math.expression)
@@ -232,13 +282,25 @@ class ExampleUnitTest {
 
         val list = blocks[2] as MarkdownBlock.BulletList
         assertEquals(3, list.items.size)
-        assertEquals(0, list.items[0].indentLevel)
-        assertEquals(1, list.items[1].indentLevel)
-        assertEquals(2, list.items[2].indentLevel)
+        assertEquals(true, list.items[0].checked)
+        assertEquals(false, list.items[1].checked)
+        assertNull(list.items[2].checked)
+        assertEquals(1, list.items[2].indentLevel)
 
-        // Streaming inline delimiter stabilizer closes partial bold/code gracefully
+        val table = blocks[3] as MarkdownBlock.Table
+        assertEquals(
+            listOf(TableAlignment.START, TableAlignment.CENTER, TableAlignment.END),
+            table.alignments
+        )
+        val markdownTable = formatTableAsMarkdown(table.headers, table.rows)
+        assertTrue(markdownTable.contains("| Model | Speed | Cost |"))
+        assertTrue(markdownTable.contains("| Llama 3.3 | Fast | Free |"))
+
+        // Streaming inline delimiter stabilizer handles partial bold, code, highlight, and partial links
         assertEquals("Working on **streaming**", stabilizeStreamingInline("Working on **streaming"))
         assertEquals("Run `gradle`", stabilizeStreamingInline("Run `gradle"))
+        assertEquals("Mark ==important==", stabilizeStreamingInline("Mark ==important"))
+        assertEquals("See Docs", stabilizeStreamingInline("See [Docs](https://example.com/partial"))
     }
 
     @Test

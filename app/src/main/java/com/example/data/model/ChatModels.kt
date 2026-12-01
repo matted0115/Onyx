@@ -26,7 +26,14 @@ enum class ModelTask(val label: String, val capability: ModelCapability) {
     IMAGE_TO_IMAGE("Image Edit", ModelCapability.IMAGE),
     TEXT_TO_VIDEO("Text to Video", ModelCapability.VIDEO),
     TTS("Text to Speech", ModelCapability.AUDIO),
-    STT("Speech to Text", ModelCapability.AUDIO)
+    STT("Speech to Text", ModelCapability.AUDIO);
+
+    val requiredAttachmentType: AttachmentType?
+        get() = when (this) {
+            VISION, IMAGE_TO_IMAGE -> AttachmentType.IMAGE
+            STT -> AttachmentType.AUDIO
+            else -> null
+        }
 }
 
 enum class ThinkingLevelOption(
@@ -98,35 +105,34 @@ data class CustomCloudflareModel(
 object CustomCloudflareModelCatalog {
     private val MODEL_SLUG_REGEX = Regex("^@?[a-zA-Z0-9._-]+/[a-zA-Z0-9._/-]{1,120}$")
 
+    /**
+     * Additional verified, active, non-deprecated free-tier native `@cf/` models
+     * users can add in 1 tap on top of the built-in free Cloudflare catalog.
+     */
     val quickAddPresets: List<CustomCloudflareModel> = listOf(
         CustomCloudflareModel(
-            modelId = "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
-            displayName = "Llama 3.3 70B Fast",
+            modelId = "@cf/meta/llama-3.1-8b-instruct-fast",
+            displayName = "Llama 3.1 8B Fast",
             task = ModelTask.CHAT
         ),
         CustomCloudflareModel(
-            modelId = "@cf/qwen/qwq-32b",
-            displayName = "Qwen QwQ 32B",
+            modelId = "@cf/google/gemma-3-12b-it",
+            displayName = "Gemma 3 12B",
             task = ModelTask.CHAT
         ),
         CustomCloudflareModel(
-            modelId = "@cf/deepseek-ai/deepseek-r1-distill-qwen-32b",
-            displayName = "DeepSeek R1 Qwen 32B",
-            task = ModelTask.CHAT
-        ),
-        CustomCloudflareModel(
-            modelId = "@cf/black-forest-labs/flux-1-schnell",
-            displayName = "FLUX.1 Schnell",
+            modelId = "@cf/stabilityai/stable-diffusion-xl-base-1.0",
+            displayName = "SDXL Base 1.0",
             task = ModelTask.TEXT_TO_IMAGE
         ),
         CustomCloudflareModel(
-            modelId = "@cf/black-forest-labs/flux-2-dev",
-            displayName = "FLUX.2 Dev",
+            modelId = "@cf/leonardo/phoenix-1.0",
+            displayName = "Leonardo Phoenix 1.0",
             task = ModelTask.TEXT_TO_IMAGE
         ),
         CustomCloudflareModel(
-            modelId = "@cf/openai/whisper-large-v3-turbo",
-            displayName = "Whisper Large v3 Turbo",
+            modelId = "@cf/openai/whisper",
+            displayName = "Whisper Base",
             task = ModelTask.STT
         )
     )
@@ -212,18 +218,15 @@ object TtsCatalog {
         TtsVoiceOption("rohan", "Rohan", "Classic steady · v3")
     )
 
-    val cloudflareMiniMaxVoices = listOf(
-        TtsVoiceOption("English_expressive_narrator", "Expressive Narrator", "Dynamic storyteller"),
-        TtsVoiceOption("English_CalmWoman", "Calm Woman", "Natural studio"),
-        TtsVoiceOption("English_Gentle-voiced_man", "Gentle Man", "Warm narrator"),
-        TtsVoiceOption("English_Trustworth_Man", "Trustworthy Man", "Clear presenter")
-    )
-
-    val cloudflareElevenVoices = listOf(
-        TtsVoiceOption("JBFqnCBsd6RMkjVDRZzb", "George", "Warm British narrator"),
-        TtsVoiceOption("21m00Tcm4TlvDq8ikWAM", "Rachel", "Calm & conversational"),
-        TtsVoiceOption("pNInz6obpgDQGcFmaJgB", "Adam", "Deep & narrative"),
-        TtsVoiceOption("EXAVITQu4vr4xnSDxMaL", "Bella", "Soft & expressive")
+    val cloudflareAuraVoices = listOf(
+        TtsVoiceOption("asteria", "Asteria", "Warm & articulate · US Female"),
+        TtsVoiceOption("luna", "Luna", "Friendly & clear · US Female"),
+        TtsVoiceOption("stella", "Stella", "Smooth & poised · US Female"),
+        TtsVoiceOption("athena", "Athena", "Crisp British · UK Female"),
+        TtsVoiceOption("orion", "Orion", "Bright & confident · US Male"),
+        TtsVoiceOption("arcas", "Arcas", "Natural & balanced · US Male"),
+        TtsVoiceOption("angus", "Angus", "Warm storyteller · Irish Male"),
+        TtsVoiceOption("zeus", "Zeus", "Deep & authoritative · US Male")
     )
 
     val sarvamLanguages = listOf(
@@ -238,6 +241,15 @@ object TtsCatalog {
         TtsLanguageOption("ml-IN", "Malayalam", "മലയാളം"),
         TtsLanguageOption("pa-IN", "Punjabi", "ਪੰਜਾਬੀ"),
         TtsLanguageOption("od-IN", "Odia", "ଓଡ଼ିଆ")
+    )
+
+    val meloLanguages = listOf(
+        TtsLanguageOption("en", "English", "English"),
+        TtsLanguageOption("es", "Spanish", "Español"),
+        TtsLanguageOption("fr", "French", "Français"),
+        TtsLanguageOption("zh", "Chinese", "中文"),
+        TtsLanguageOption("jp", "Japanese", "日本語"),
+        TtsLanguageOption("kr", "Korean", "한국어")
     )
 
     val globalLanguages = listOf(
@@ -276,26 +288,30 @@ object TtsCatalog {
         val custom = settings.activeCustomCloudflareModel
         if (custom != null) {
             return when {
-                custom.modelId.contains("minimax", ignoreCase = true) -> cloudflareMiniMaxVoices
-                custom.modelId.contains("eleven", ignoreCase = true) -> cloudflareElevenVoices
+                custom.modelId.contains("aura", ignoreCase = true) -> cloudflareAuraVoices
                 else -> emptyList()
             }
         }
         return when (settings.model) {
             AiModelOption.GEMINI_3_8_FLASH_TTS -> geminiVoices
             AiModelOption.SARVAM_BULBUL_V4 -> sarvamVoices
-            AiModelOption.CF_MINIMAX_SPEECH_2_6 -> cloudflareMiniMaxVoices
-            AiModelOption.CF_ELEVENLABS_V3 -> cloudflareElevenVoices
+            AiModelOption.CF_DEEPGRAM_AURA_1 -> cloudflareAuraVoices
             else -> emptyList()
         }
     }
 
     fun languagesFor(settings: ChatSettings): List<TtsLanguageOption> {
-        if (settings.activeCustomCloudflareModel != null) {
-            return if (settings.effectiveTask == ModelTask.TRANSLATION) translationLanguages else globalLanguages
+        val custom = settings.activeCustomCloudflareModel
+        if (custom != null) {
+            return when {
+                settings.effectiveTask == ModelTask.TRANSLATION -> translationLanguages
+                custom.modelId.contains("melotts", ignoreCase = true) -> meloLanguages
+                else -> globalLanguages
+            }
         }
         return when (settings.model) {
             AiModelOption.SARVAM_BULBUL_V4 -> sarvamLanguages
+            AiModelOption.CF_MELOTTS -> meloLanguages
             AiModelOption.CF_M2M100_1_2B -> translationLanguages
             else -> globalLanguages
         }
@@ -460,15 +476,122 @@ enum class AiModelOption(
         defaultThinkingLevel = ThinkingLevelOption.OFF
     ),
 
-    // --- Cloudflare Workers AI: Vision & Translation ---
-    CF_MOONDREAM_3_1(
-        modelId = "@cf/moondream/moondream3.1-9B-A2B",
-        displayName = "Moondream 3.1 9B",
-        shortName = "Moondream 3.1",
-        tierBadge = "Vision",
-        subtitle = "9B MoE vision specialist for visual Q&A, captioning & OCR.",
-        bestFor = "Attach any photo to extract text, describe scenes & inspect details",
-        specChips = listOf("Cloudflare AI", "Image → Text", "Reasoning"),
+    // --- Verified Free-Tier Native Cloudflare Workers AI: Chat, Reasoning & Code ---
+    CF_LLAMA_3_3_70B_FAST(
+        modelId = "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+        displayName = "Llama 3.3 70B Fast",
+        shortName = "Llama 3.3 70B",
+        tierBadge = "Free · 70B",
+        subtitle = "Meta's flagship 70B FP8-quantized model running at high speed.",
+        bestFor = "Everyday chat, detailed writing, analysis & multilingual tasks",
+        specChips = listOf("Free Neurons", "70B FP8", "Streaming"),
+        provider = ModelProvider.CLOUDFLARE,
+        capability = ModelCapability.CHAT,
+        task = ModelTask.CHAT,
+        supportsImageInput = false,
+        supportedThinkingLevels = emptyList(),
+        defaultThinkingLevel = ThinkingLevelOption.LOW
+    ),
+    CF_LLAMA_4_SCOUT(
+        modelId = "@cf/meta/llama-4-scout-17b-16e-instruct",
+        displayName = "Llama 4 Scout 17B",
+        shortName = "Llama 4 Scout",
+        tierBadge = "Free · MoE",
+        subtitle = "Meta Llama 4 16-expert multimodal MoE with sharp instruction following.",
+        bestFor = "Long context synthesis, photos + chat & structured reasoning",
+        specChips = listOf("Free Neurons", "Llama 4", "Vision"),
+        provider = ModelProvider.CLOUDFLARE,
+        capability = ModelCapability.CHAT,
+        task = ModelTask.CHAT,
+        supportsImageInput = true,
+        supportedThinkingLevels = emptyList(),
+        defaultThinkingLevel = ThinkingLevelOption.LOW
+    ),
+    CF_QWEN_QWQ_32B(
+        modelId = "@cf/qwen/qwq-32b",
+        displayName = "Qwen QwQ 32B",
+        shortName = "QwQ 32B",
+        tierBadge = "Free · Think",
+        subtitle = "Dedicated 32B chain-of-thought reasoning specialist by Qwen.",
+        bestFor = "Step-by-step math, logic puzzles & tricky software debugging",
+        specChips = listOf("Free Neurons", "Reasoning", "32B"),
+        provider = ModelProvider.CLOUDFLARE,
+        capability = ModelCapability.CHAT,
+        task = ModelTask.CHAT,
+        supportsImageInput = false,
+        supportedThinkingLevels = emptyList(),
+        defaultThinkingLevel = ThinkingLevelOption.LOW
+    ),
+    CF_QWEN3_30B(
+        modelId = "@cf/qwen/qwen3-30b-a3b-fp8",
+        displayName = "Qwen 3 30B MoE",
+        shortName = "Qwen 3 30B",
+        tierBadge = "Free · Fast",
+        subtitle = "Next-gen Qwen 3 sparse MoE (3B active) with crisp reasoning & speed.",
+        bestFor = "Fast coding, bilingual writing & low-latency reasoning",
+        specChips = listOf("Free Neurons", "Qwen 3", "MoE"),
+        provider = ModelProvider.CLOUDFLARE,
+        capability = ModelCapability.CHAT,
+        task = ModelTask.CHAT,
+        supportsImageInput = false,
+        supportedThinkingLevels = emptyList(),
+        defaultThinkingLevel = ThinkingLevelOption.LOW
+    ),
+    CF_QWEN_2_5_CODER_32B(
+        modelId = "@cf/qwen/qwen2.5-coder-32b-instruct",
+        displayName = "Qwen 2.5 Coder 32B",
+        shortName = "Qwen Coder",
+        tierBadge = "Free · Code",
+        subtitle = "32B code generation, refactoring & debugging powerhouse.",
+        bestFor = "Kotlin, Python, TypeScript, Rust, SQL & clean architecture",
+        specChips = listOf("Free Neurons", "32B Code", "Streaming"),
+        provider = ModelProvider.CLOUDFLARE,
+        capability = ModelCapability.CHAT,
+        task = ModelTask.CHAT,
+        supportsImageInput = false,
+        supportedThinkingLevels = emptyList(),
+        defaultThinkingLevel = ThinkingLevelOption.LOW
+    ),
+    CF_MISTRAL_SMALL_3_1(
+        modelId = "@cf/mistralai/mistral-small-3.1-24b-instruct",
+        displayName = "Mistral Small 3.1 24B",
+        shortName = "Mistral 3.1",
+        tierBadge = "Free · 24B",
+        subtitle = "Mistral 24B model with strong European languages, vision & crisp tone.",
+        bestFor = "Concise answers, structured docs, code & image analysis",
+        specChips = listOf("Free Neurons", "24B", "Vision"),
+        provider = ModelProvider.CLOUDFLARE,
+        capability = ModelCapability.CHAT,
+        task = ModelTask.CHAT,
+        supportsImageInput = true,
+        supportedThinkingLevels = emptyList(),
+        defaultThinkingLevel = ThinkingLevelOption.LOW
+    ),
+
+    // --- Verified Free-Tier Native Cloudflare Workers AI: Vision & Translation ---
+    CF_LLAMA_3_2_11B_VISION(
+        modelId = "@cf/meta/llama-3.2-11b-vision-instruct",
+        displayName = "Llama 3.2 11B Vision",
+        shortName = "Llama Vision",
+        tierBadge = "Free · Vision",
+        subtitle = "Meta 11B multimodal vision model for visual Q&A, charts & OCR.",
+        bestFor = "Attach a photo to read text, inspect UI, or describe scenes",
+        specChips = listOf("Free Neurons", "Image → Text", "11B"),
+        provider = ModelProvider.CLOUDFLARE,
+        capability = ModelCapability.CHAT,
+        task = ModelTask.VISION,
+        supportsImageInput = true,
+        supportedThinkingLevels = emptyList(),
+        defaultThinkingLevel = ThinkingLevelOption.LOW
+    ),
+    CF_LLAVA_1_5_7B(
+        modelId = "@cf/llava-hf/llava-1.5-7b-hf",
+        displayName = "LLaVA 1.5 7B",
+        shortName = "LLaVA 1.5",
+        tierBadge = "Free · Vision",
+        subtitle = "Fast, lightweight image captioning & visual question answering.",
+        bestFor = "Quick photo descriptions & lightweight image inspection",
+        specChips = listOf("Free Neurons", "Image → Text", "Fast"),
         provider = ModelProvider.CLOUDFLARE,
         capability = ModelCapability.CHAT,
         task = ModelTask.VISION,
@@ -480,10 +603,10 @@ enum class AiModelOption(
         modelId = "@cf/meta/m2m100-1.2b",
         displayName = "M2M100 1.2B",
         shortName = "M2M100",
-        tierBadge = "Translate",
+        tierBadge = "Free · Translate",
         subtitle = "100-language direct neural translator running on Workers AI.",
         bestFor = "Direct, accurate translation across 100+ world languages",
-        specChips = listOf("Cloudflare AI", "100+ Languages", "Translate"),
+        specChips = listOf("Free Neurons", "100+ Languages", "Translate"),
         provider = ModelProvider.CLOUDFLARE,
         capability = ModelCapability.CHAT,
         task = ModelTask.TRANSLATION,
@@ -509,15 +632,15 @@ enum class AiModelOption(
         defaultThinkingLevel = ThinkingLevelOption.LOW
     ),
 
-    // --- Cloudflare Workers AI: Image Generation & Image-to-Image ---
-    CF_SEEDREAM_5_5(
-        modelId = "bytedance/seedream-5.5",
-        displayName = "Seedream 5.5",
-        shortName = "Seedream 5.5",
-        tierBadge = "Image",
-        subtitle = "ByteDance high-detail image generator with rich lighting & text.",
-        bestFor = "Photorealistic scenes, editorial visuals & poster artwork",
-        specChips = listOf("Cloudflare AI", "Text → Image", "High detail"),
+    // --- Verified Free-Tier Native Cloudflare Workers AI: Text to Image ---
+    CF_FLUX_1_SCHNELL(
+        modelId = "@cf/black-forest-labs/flux-1-schnell",
+        displayName = "FLUX.1 Schnell",
+        shortName = "FLUX.1 Schnell",
+        tierBadge = "Free · Fast",
+        subtitle = "Black Forest Labs 12B rectified-flow image model — crisp in 4 steps.",
+        bestFor = "Fast photorealistic art, posters, typography & product shots",
+        specChips = listOf("Free Neurons", "Text → Image", "4-step"),
         provider = ModelProvider.CLOUDFLARE,
         capability = ModelCapability.IMAGE,
         task = ModelTask.TEXT_TO_IMAGE,
@@ -525,14 +648,14 @@ enum class AiModelOption(
         supportedThinkingLevels = emptyList(),
         defaultThinkingLevel = ThinkingLevelOption.LOW
     ),
-    CF_KLING_V4_IMAGE(
-        modelId = "klingai/kling-v4-image",
-        displayName = "Kling v4 Image",
-        shortName = "Kling v4 Img",
-        tierBadge = "Image",
-        subtitle = "Kling AI cinematic image synthesis with strong composition.",
-        bestFor = "Cinematic concept art, portraits & atmospheric illustrations",
-        specChips = listOf("Cloudflare AI", "Text → Image", "Cinematic"),
+    CF_FLUX_2_DEV(
+        modelId = "@cf/black-forest-labs/flux-2-dev",
+        displayName = "FLUX.2 Dev",
+        shortName = "FLUX.2 Dev",
+        tierBadge = "Free · Pro Detail",
+        subtitle = "Next-gen FLUX.2 diffusion with elevated realism & composition.",
+        bestFor = "Editorial visuals, rich textures, architectural & concept art",
+        specChips = listOf("Free Neurons", "Text → Image", "High detail"),
         provider = ModelProvider.CLOUDFLARE,
         capability = ModelCapability.IMAGE,
         task = ModelTask.TEXT_TO_IMAGE,
@@ -540,105 +663,28 @@ enum class AiModelOption(
         supportedThinkingLevels = emptyList(),
         defaultThinkingLevel = ThinkingLevelOption.LOW
     ),
-    CF_GPT_IMAGE_2_6_SUNBURST(
-        modelId = "openai/gpt-image-2.6-sunburst",
-        displayName = "GPT Image 2.6 Sunburst",
-        shortName = "GPT Image 2.6",
-        tierBadge = "Image",
-        subtitle = "OpenAI precision instruction-following image generator.",
-        bestFor = "Accurate prompt adherence, UI mockups & clean graphic design",
-        specChips = listOf("Cloudflare AI", "Text → Image", "Precision"),
+    CF_LEONARDO_LUCID_ORIGIN(
+        modelId = "@cf/leonardo/lucid-origin",
+        displayName = "Leonardo Lucid Origin",
+        shortName = "Lucid Origin",
+        tierBadge = "Free · Studio",
+        subtitle = "Leonardo AI studio-grade image generator with vivid lighting & style.",
+        bestFor = "Stylized illustrations, dramatic portraits & graphic concepts",
+        specChips = listOf("Free Neurons", "Text → Image", "Vivid"),
         provider = ModelProvider.CLOUDFLARE,
         capability = ModelCapability.IMAGE,
         task = ModelTask.TEXT_TO_IMAGE,
         supportsImageInput = false,
-        supportedThinkingLevels = emptyList(),
-        defaultThinkingLevel = ThinkingLevelOption.LOW
-    ),
-    CF_NANO_BANANA_2_1(
-        modelId = "google/nano-banana-2.1",
-        displayName = "Nano Banana 2.1",
-        shortName = "Nano Banana 2.1",
-        tierBadge = "Image",
-        subtitle = "Google fast, creative image model via Cloudflare AI.",
-        bestFor = "Rapid visual ideation, crisp illustrations & stylized scenes",
-        specChips = listOf("Cloudflare AI", "Text → Image", "Fast"),
-        provider = ModelProvider.CLOUDFLARE,
-        capability = ModelCapability.IMAGE,
-        task = ModelTask.TEXT_TO_IMAGE,
-        supportsImageInput = false,
-        supportedThinkingLevels = emptyList(),
-        defaultThinkingLevel = ThinkingLevelOption.LOW
-    ),
-    CF_FLUX_FILL_PRO(
-        modelId = "black-forest-labs/flux-fill-pro",
-        displayName = "FLUX Fill Pro",
-        shortName = "FLUX Fill Pro",
-        tierBadge = "Image Edit",
-        subtitle = "Professional photo editing & inpainting model (attach photo).",
-        bestFor = "Attach a photo and describe edits, restyling or scene extensions",
-        specChips = listOf("Cloudflare AI", "Image → Image", "Attach photo"),
-        provider = ModelProvider.CLOUDFLARE,
-        capability = ModelCapability.IMAGE,
-        task = ModelTask.IMAGE_TO_IMAGE,
-        supportsImageInput = true,
         supportedThinkingLevels = emptyList(),
         defaultThinkingLevel = ThinkingLevelOption.LOW
     ),
 
-    // --- Cloudflare Workers AI: Text to Video ---
-    CF_SEEDANCE_1_5_PRO(
-        modelId = "bytedance/seedance-1.5-pro",
-        displayName = "Seedance 1.5 Pro",
-        shortName = "Seedance 1.5",
-        tierBadge = "Video",
-        subtitle = "ByteDance fluid motion video with expressive camera choreography.",
-        bestFor = "Dynamic scenes, cinematic shots & smooth motion clips",
-        specChips = listOf("Cloudflare AI", "Text → Video", "MP4"),
-        provider = ModelProvider.CLOUDFLARE,
-        capability = ModelCapability.VIDEO,
-        task = ModelTask.TEXT_TO_VIDEO,
-        supportsImageInput = true,
-        supportedThinkingLevels = emptyList(),
-        defaultThinkingLevel = ThinkingLevelOption.LOW
-    ),
-    CF_GEMINI_OMNI_1_2_FLASH(
-        modelId = "google/gemini-omni-1.2-flash",
-        displayName = "Gemini Omni 1.2 Flash",
-        shortName = "Omni 1.2",
-        tierBadge = "Video",
-        subtitle = "Google fast multimodal video synthesis via Cloudflare AI.",
-        bestFor = "Quick visual storyboards, animations & short video drafts",
-        specChips = listOf("Cloudflare AI", "Text → Video", "720p"),
-        provider = ModelProvider.CLOUDFLARE,
-        capability = ModelCapability.VIDEO,
-        task = ModelTask.TEXT_TO_VIDEO,
-        supportsImageInput = true,
-        supportedThinkingLevels = emptyList(),
-        defaultThinkingLevel = ThinkingLevelOption.LOW
-    ),
-    CF_KLING_V2_6_VIDEO(
-        modelId = "kwaivgi/kling-v2.6",
-        displayName = "Kling v2.6 Video",
-        shortName = "Kling v2.6",
-        tierBadge = "Video",
-        subtitle = "Kling v2.6 realistic physics & cinematic motion generator.",
-        bestFor = "Realistic movement, film-grade lighting & visual storytelling",
-        specChips = listOf("Cloudflare AI", "Text → Video", "MP4"),
-        provider = ModelProvider.CLOUDFLARE,
-        capability = ModelCapability.VIDEO,
-        task = ModelTask.TEXT_TO_VIDEO,
-        supportsImageInput = true,
-        supportedThinkingLevels = emptyList(),
-        defaultThinkingLevel = ThinkingLevelOption.LOW
-    ),
-
-    // --- Voice: Text to Speech (Gemini, Sarvam & Cloudflare Workers AI) ---
+    // --- Voice: Text to Speech (Gemini, Sarvam & Free Native Cloudflare Workers AI) ---
     GEMINI_3_8_FLASH_TTS(
         modelId = "gemini-3.8-flash-tts",
         displayName = "Gemini 3.8 Flash TTS",
         shortName = "3.8 Flash TTS",
-        tierBadge = "TTS",
+        tierBadge = "Free · TTS",
         subtitle = "Expressive, lifelike voice generation from any script or prompt.",
         bestFor = "Narration, spoken replies, dramatic reads & saved WAV clips",
         specChips = listOf("Free tier", "8 Voices", "WAV"),
@@ -664,14 +710,14 @@ enum class AiModelOption(
         supportedThinkingLevels = emptyList(),
         defaultThinkingLevel = ThinkingLevelOption.LOW
     ),
-    CF_MINIMAX_SPEECH_2_6(
-        modelId = "minimax/speech-2.6-turbo",
-        displayName = "MiniMax Speech 2.6",
-        shortName = "MiniMax TTS",
-        tierBadge = "TTS",
-        subtitle = "Fast, natural multilingual neural voice synthesis.",
-        bestFor = "Low-latency voiceovers, clean narration & multilingual speech",
-        specChips = listOf("Cloudflare AI", "Text → Speech", "Turbo"),
+    CF_DEEPGRAM_AURA_1(
+        modelId = "@cf/deepgram/aura-1",
+        displayName = "Deepgram Aura-1",
+        shortName = "Aura-1 TTS",
+        tierBadge = "Free · TTS",
+        subtitle = "Context-aware natural speech synthesis with 8 selectable voices.",
+        bestFor = "Fast, crisp English narration & conversational MP3 voiceovers",
+        specChips = listOf("Free Neurons", "8 Voices", "MP3"),
         provider = ModelProvider.CLOUDFLARE,
         capability = ModelCapability.AUDIO,
         task = ModelTask.TTS,
@@ -679,14 +725,14 @@ enum class AiModelOption(
         supportedThinkingLevels = emptyList(),
         defaultThinkingLevel = ThinkingLevelOption.LOW
     ),
-    CF_ELEVENLABS_V3(
-        modelId = "elevenlabs/eleven-v3",
-        displayName = "ElevenLabs v3",
-        shortName = "Eleven v3",
-        tierBadge = "TTS",
-        subtitle = "Studio-grade expressive voice generation via Cloudflare AI.",
-        bestFor = "Lifelike emotion, storytelling, podcasts & human-like speech",
-        specChips = listOf("Cloudflare AI", "Text → Speech", "Studio"),
+    CF_MELOTTS(
+        modelId = "@cf/myshell-ai/melotts",
+        displayName = "MeloTTS",
+        shortName = "MeloTTS",
+        tierBadge = "Free · TTS",
+        subtitle = "Lightweight multilingual speech synthesis (EN, ES, FR, ZH, JP, KR).",
+        bestFor = "Quick multilingual spoken clips using minimal daily neurons",
+        specChips = listOf("Free Neurons", "6 Languages", "Audio"),
         provider = ModelProvider.CLOUDFLARE,
         capability = ModelCapability.AUDIO,
         task = ModelTask.TTS,
@@ -695,15 +741,15 @@ enum class AiModelOption(
         defaultThinkingLevel = ThinkingLevelOption.LOW
     ),
 
-    // --- Voice: Speech Recognition (Cloudflare Workers AI) ---
-    CF_ELEVENLABS_SCRIBE_V3(
-        modelId = "elevenlabs/scribe-v3",
-        displayName = "ElevenLabs Scribe v3",
-        shortName = "Scribe v3",
-        tierBadge = "STT",
-        subtitle = "High-accuracy multilingual speech transcription via Cloudflare AI.",
+    // --- Voice: Speech Recognition (Free Native Cloudflare Workers AI) ---
+    CF_WHISPER_LARGE_V3_TURBO(
+        modelId = "@cf/openai/whisper-large-v3-turbo",
+        displayName = "Whisper Large v3 Turbo",
+        shortName = "Whisper Turbo",
+        tierBadge = "Free · STT",
+        subtitle = "OpenAI's fast multilingual speech-to-text running natively on Workers AI.",
         bestFor = "Record voice or attach audio files for accurate transcripts",
-        specChips = listOf("Cloudflare AI", "Speech → Text", "Mic / Audio"),
+        specChips = listOf("Free Neurons", "Speech → Text", "99 Languages"),
         provider = ModelProvider.CLOUDFLARE,
         capability = ModelCapability.AUDIO,
         task = ModelTask.STT,
@@ -711,29 +757,14 @@ enum class AiModelOption(
         supportedThinkingLevels = emptyList(),
         defaultThinkingLevel = ThinkingLevelOption.LOW
     ),
-    CF_GROK_STT(
-        modelId = "xai/grok-stt",
-        displayName = "Grok STT",
-        shortName = "Grok STT",
-        tierBadge = "STT",
-        subtitle = "xAI fast speech recognition model via Cloudflare AI.",
-        bestFor = "Quick voice notes, interviews & clean spoken transcription",
-        specChips = listOf("Cloudflare AI", "Speech → Text", "Mic / Audio"),
-        provider = ModelProvider.CLOUDFLARE,
-        capability = ModelCapability.AUDIO,
-        task = ModelTask.STT,
-        supportsImageInput = false,
-        supportedThinkingLevels = emptyList(),
-        defaultThinkingLevel = ThinkingLevelOption.LOW
-    ),
-    CF_GPT_4O_TRANSCRIBE(
-        modelId = "openai/gpt-4o-transcribe",
-        displayName = "GPT-4o Transcribe",
-        shortName = "GPT-4o STT",
-        tierBadge = "STT",
-        subtitle = "OpenAI noise-robust speech-to-text via Cloudflare AI.",
-        bestFor = "Accented speech, noisy recordings & punctuated transcripts",
-        specChips = listOf("Cloudflare AI", "Speech → Text", "Mic / Audio"),
+    CF_DEEPGRAM_NOVA_3(
+        modelId = "@cf/deepgram/nova-3",
+        displayName = "Deepgram Nova-3",
+        shortName = "Nova-3 STT",
+        tierBadge = "Free · STT",
+        subtitle = "Noise-robust ASR with smart punctuation and auto language detection.",
+        bestFor = "Noisy recordings, meetings, interviews & clean transcripts",
+        specChips = listOf("Free Neurons", "Smart Format", "Mic / Audio"),
         provider = ModelProvider.CLOUDFLARE,
         capability = ModelCapability.AUDIO,
         task = ModelTask.STT,
@@ -778,11 +809,21 @@ enum class AiModelOption(
                 "gemini-nano-banana-2.1", "gemini-3-pro-image",
                 "gemini-omni-1.2-flash", "veo-3.1-generate-preview",
                 "openai/gpt-6.2-sol", "anthropic/claude-fable-5.2",
-                "@cf/cloudflare/clairic-flash", "meta/muse-ember-1.0" -> GEMINI_3_8_FLASH
+                "@cf/cloudflare/clairic-flash", "meta/muse-ember-1.0",
+                "bytedance/seedance-1.5-pro", "google/gemini-omni-1.2-flash",
+                "kwaivgi/kling-v2.6" -> GEMINI_3_8_FLASH
                 "gemini-2.5-pro", "gemini-4-argon" -> GEMINI_4_HYDROGEN
                 "gemini-2.5-flash-lite" -> GEMINI_3_5_FLASH_LITE
                 "gemini-3.1-flash-tts-preview" -> GEMINI_3_8_FLASH_TTS
                 "sarvam-30b", "sarvam-m" -> SARVAM_105B_CONVERSATIONS
+                "@cf/deepseek-ai/deepseek-r1-distill-qwen-32b" -> CF_QWEN_QWQ_32B
+                "@cf/moondream/moondream3.1-9B-A2B" -> CF_LLAMA_3_2_11B_VISION
+                "bytedance/seedream-5.5", "klingai/kling-v4-image",
+                "openai/gpt-image-2.6-sunburst", "google/nano-banana-2.1",
+                "black-forest-labs/flux-fill-pro" -> CF_FLUX_1_SCHNELL
+                "minimax/speech-2.6-turbo", "elevenlabs/eleven-v3" -> CF_DEEPGRAM_AURA_1
+                "elevenlabs/scribe-v3", "xai/grok-stt",
+                "openai/gpt-4o-transcribe" -> CF_WHISPER_LARGE_V3_TURBO
                 else -> entries.firstOrNull { it.modelId == id } ?: fallback
             }
     }
@@ -875,6 +916,21 @@ data class ChatSettings(
 
     val hasCustomTtsSelection: Boolean
         get() = ttsVoiceId.isNotBlank() || (ttsLanguageMode == TtsLanguageMode.MANUAL && ttsLanguageCode.isNotBlank())
+
+    /**
+     * Only display the Video category tab when at least one Video model exists
+     * (e.g., added via Custom Cloudflare models), avoiding dead/empty tabs by default.
+     */
+    val visibleCapabilities: List<ModelCapability>
+        get() {
+            val hasVideo = AiModelOption.entries.any { it.capability == ModelCapability.VIDEO } ||
+                customCloudflareModels.any { it.capability == ModelCapability.VIDEO }
+            return if (hasVideo) {
+                ModelCapability.entries
+            } else {
+                listOf(ModelCapability.CHAT, ModelCapability.IMAGE, ModelCapability.AUDIO)
+            }
+        }
 }
 
 @Immutable
@@ -929,5 +985,29 @@ object AttachmentJsonCodec {
                 }
             }
         }.getOrDefault(emptyList())
+    }
+}
+
+/**
+ * Pure, testable pre-flight validation for tasks that require an attached image or audio clip.
+ * Prevents launching doomed generation jobs or foreground services when media is missing.
+ */
+object MediaRequirementValidator {
+    fun missingMediaMessage(
+        task: ModelTask,
+        pendingAttachments: List<AttachmentItem>,
+        historicalAttachments: List<AttachmentItem>
+    ): String? {
+        val required = task.requiredAttachmentType ?: return null
+        val hasPending = pendingAttachments.any { it.type == required }
+        val hasHistory = historicalAttachments.any { it.type == required }
+        if (hasPending || hasHistory) return null
+
+        return when (task) {
+            ModelTask.VISION -> "Attach a photo first to analyze it with this Vision model."
+            ModelTask.IMAGE_TO_IMAGE -> "Attach a source photo first to edit it."
+            ModelTask.STT -> "Record a voice clip or attach an audio file first to transcribe."
+            else -> null
+        }
     }
 }

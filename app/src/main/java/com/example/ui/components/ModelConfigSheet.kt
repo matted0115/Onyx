@@ -37,6 +37,7 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Videocam
@@ -56,6 +57,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -63,6 +65,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -104,10 +107,20 @@ fun ModelConfigSheet(
     val haptics = LocalHapticFeedback.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
+    val visibleCaps = remember(settings.customCloudflareModels) { settings.visibleCapabilities }
     var showAddCloudflarePane by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var selectedTab by remember(settings.effectiveCapability) {
-        mutableStateOf(settings.effectiveCapability)
+        mutableStateOf(
+            if (settings.effectiveCapability in visibleCaps) settings.effectiveCapability else ModelCapability.CHAT
+        )
+    }
+    var selectedProviderFilter by remember { mutableStateOf<ModelProvider?>(null) }
+
+    LaunchedEffect(visibleCaps) {
+        if (selectedTab !in visibleCaps) {
+            selectedTab = visibleCaps.firstOrNull() ?: ModelCapability.CHAT
+        }
     }
 
     val trimmedQuery = searchQuery.trim()
@@ -125,19 +138,83 @@ fun ModelConfigSheet(
                 onAddModel = { id, name, task ->
                     if (onAddCustomCloudflareModel(id, name, task)) {
                         selectedTab = task.capability
+                        selectedProviderFilter = null
                         showAddCloudflarePane = false
                     }
                 },
                 onBack = { showAddCloudflarePane = false }
             )
         } else {
+            val tabBuiltIn = remember(selectedTab, trimmedQuery) {
+                if (isSearching) {
+                    AiModelOption.entries.filter { m ->
+                        m.displayName.contains(trimmedQuery, ignoreCase = true) ||
+                            m.modelId.contains(trimmedQuery, ignoreCase = true) ||
+                            m.subtitle.contains(trimmedQuery, ignoreCase = true) ||
+                            m.provider.label.contains(trimmedQuery, ignoreCase = true) ||
+                            m.tierBadge.contains(trimmedQuery, ignoreCase = true) ||
+                            m.specChips.any { it.contains(trimmedQuery, ignoreCase = true) }
+                    }
+                } else {
+                    AiModelOption.entries.filter { it.capability == selectedTab }
+                }
+            }
+
+            val tabCustomCf = remember(selectedTab, trimmedQuery, settings.customCloudflareModels) {
+                if (isSearching) {
+                    settings.customCloudflareModels.filter { m ->
+                        m.displayName.contains(trimmedQuery, ignoreCase = true) ||
+                            m.modelId.contains(trimmedQuery, ignoreCase = true) ||
+                            m.task.label.contains(trimmedQuery, ignoreCase = true)
+                    }
+                } else {
+                    settings.customCloudflareModels.filter { it.capability == selectedTab }
+                }
+            }
+
+            val providersOrder = remember {
+                listOf(
+                    ModelProvider.GEMINI,
+                    ModelProvider.CLOUDFLARE,
+                    ModelProvider.SARVAM,
+                    ModelProvider.CUSTOM
+                )
+            }
+
+            val availableProvidersInTab = remember(tabBuiltIn, tabCustomCf) {
+                providersOrder.filter { provider ->
+                    tabBuiltIn.any { it.provider == provider } ||
+                        (provider == ModelProvider.CLOUDFLARE && tabCustomCf.isNotEmpty())
+                }
+            }
+
+            // Reset provider filter if the chosen provider has no models in the newly selected tab
+            LaunchedEffect(selectedTab, availableProvidersInTab) {
+                if (selectedProviderFilter != null && selectedProviderFilter !in availableProvidersInTab) {
+                    selectedProviderFilter = null
+                }
+            }
+
+            val matchingBuiltIn = remember(tabBuiltIn, selectedProviderFilter) {
+                if (selectedProviderFilter == null) tabBuiltIn
+                else tabBuiltIn.filter { it.provider == selectedProviderFilter }
+            }
+
+            val matchingCustomCf = remember(tabCustomCf, selectedProviderFilter) {
+                if (selectedProviderFilter == null || selectedProviderFilter == ModelProvider.CLOUDFLARE) {
+                    tabCustomCf
+                } else {
+                    emptyList()
+                }
+            }
+
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 700.dp)
+                    .heightIn(max = 720.dp)
                     .navigationBarsPadding()
             ) {
-                // Header: Title + Active model summary + Add Cloudflare + Done
+                // Header: Title + Add Cloudflare + Done
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -150,17 +227,29 @@ fun ModelConfigSheet(
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                         modifier = Modifier.weight(1f)
                     ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "Models",
+                                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh
+                            ) {
+                                Text(
+                                    text = "${AiModelOption.entries.size + settings.customCloudflareModels.size}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
                         Text(
-                            text = "Models",
-                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
-                            color = MaterialTheme.colorScheme.onBackground
-                        )
-                        Text(
-                            text = if (settings.effectiveSupportsThinking) {
-                                "${settings.effectiveDisplayName} · ${settings.effectiveThinkingLevel.displayName}"
-                            } else {
-                                "${settings.effectiveDisplayName} · ${settings.effectiveTierBadge}"
-                            },
+                            text = "Free-tier Google AI Studio, Workers AI & Sarvam",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -239,7 +328,7 @@ fun ModelConfigSheet(
                         Box(modifier = Modifier.weight(1f)) {
                             if (searchQuery.isEmpty()) {
                                 Text(
-                                    text = "Search models, tasks, or @cf/…",
+                                    text = "Search Llama, Qwen, FLUX, Gemini, @cf/…",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
                                     maxLines = 1,
@@ -275,7 +364,7 @@ fun ModelConfigSheet(
                     }
                 }
 
-                // 4-Category Segmented Switcher (hidden while actively searching)
+                // Dynamic Capability Segmented Switcher (hidden while actively searching)
                 if (!isSearching) {
                     Surface(
                         shape = RoundedCornerShape(14.dp),
@@ -292,8 +381,12 @@ fun ModelConfigSheet(
                                 .padding(4.dp),
                             horizontalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
-                            ModelCapability.entries.forEach { cap ->
+                            visibleCaps.forEach { cap ->
                                 val isSelected = selectedTab == cap
+                                val tabCount = remember(cap, settings.customCloudflareModels) {
+                                    AiModelOption.entries.count { it.capability == cap } +
+                                        settings.customCloudflareModels.count { it.capability == cap }
+                                }
                                 val bgColor by animateColorAsState(
                                     targetValue = if (isSelected) MaterialTheme.colorScheme.surfaceContainerHighest else Color.Transparent,
                                     animationSpec = spring(),
@@ -330,14 +423,15 @@ fun ModelConfigSheet(
                                         )
                                         Spacer(modifier = Modifier.width(5.dp))
                                         Text(
-                                            text = cap.label,
+                                            text = "${cap.label} · $tabCount",
                                             style = MaterialTheme.typography.labelMedium,
                                             color = if (isSelected) {
                                                 MaterialTheme.colorScheme.onBackground
                                             } else {
                                                 MaterialTheme.colorScheme.onSurfaceVariant
                                             },
-                                            maxLines = 1
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                 }
@@ -346,41 +440,50 @@ fun ModelConfigSheet(
                     }
                 }
 
+                // Provider Filter Chips Row (only when 2+ providers exist in the current view)
+                if (availableProvidersInTab.size > 1) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 20.dp)
+                            .padding(bottom = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        ProviderFilterChip(
+                            label = "All",
+                            count = tabBuiltIn.size + tabCustomCf.size,
+                            selected = selectedProviderFilter == null,
+                            accent = MaterialTheme.colorScheme.primary,
+                            configured = null,
+                            testTag = "provider_filter_all",
+                            onClick = { selectedProviderFilter = null }
+                        )
+                        availableProvidersInTab.forEach { provider ->
+                            val count = tabBuiltIn.count { it.provider == provider } +
+                                if (provider == ModelProvider.CLOUDFLARE) tabCustomCf.size else 0
+                            ProviderFilterChip(
+                                label = when (provider) {
+                                    ModelProvider.GEMINI -> "Gemini"
+                                    ModelProvider.CLOUDFLARE -> "Cloudflare"
+                                    ModelProvider.SARVAM -> "Sarvam"
+                                    ModelProvider.CUSTOM -> "Custom"
+                                },
+                                count = count,
+                                selected = selectedProviderFilter == provider,
+                                accent = onyxColors.providerAccent(provider),
+                                configured = apiKeys.isConfigured(provider),
+                                testTag = "provider_filter_${provider.name.lowercase()}",
+                                onClick = {
+                                    selectedProviderFilter = if (selectedProviderFilter == provider) null else provider
+                                }
+                            )
+                        }
+                    }
+                }
+
                 HorizontalDivider(color = onyxColors.hairlineSubtle, thickness = 1.dp)
-
-                // Filtered built-in & custom Cloudflare models
-                val matchingBuiltIn = remember(selectedTab, trimmedQuery) {
-                    if (isSearching) {
-                        AiModelOption.entries.filter { m ->
-                            m.displayName.contains(trimmedQuery, ignoreCase = true) ||
-                                m.modelId.contains(trimmedQuery, ignoreCase = true) ||
-                                m.subtitle.contains(trimmedQuery, ignoreCase = true) ||
-                                m.provider.label.contains(trimmedQuery, ignoreCase = true) ||
-                                m.tierBadge.contains(trimmedQuery, ignoreCase = true)
-                        }
-                    } else {
-                        AiModelOption.entries.filter { it.capability == selectedTab }
-                    }
-                }
-
-                val matchingCustomCf = remember(selectedTab, trimmedQuery, settings.customCloudflareModels) {
-                    if (isSearching) {
-                        settings.customCloudflareModels.filter { m ->
-                            m.displayName.contains(trimmedQuery, ignoreCase = true) ||
-                                m.modelId.contains(trimmedQuery, ignoreCase = true) ||
-                                m.task.label.contains(trimmedQuery, ignoreCase = true)
-                        }
-                    } else {
-                        settings.customCloudflareModels.filter { it.capability == selectedTab }
-                    }
-                }
-
-                val providersOrder = listOf(
-                    ModelProvider.GEMINI,
-                    ModelProvider.SARVAM,
-                    ModelProvider.CLOUDFLARE,
-                    ModelProvider.CUSTOM
-                )
 
                 Column(
                     modifier = Modifier
@@ -390,6 +493,27 @@ fun ModelConfigSheet(
                         .padding(horizontal = 20.dp, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
+                    // Active Model Hero Card (always up front when not searching)
+                    if (!isSearching) {
+                        ActiveModelHeroCard(
+                            settings = settings,
+                            apiKeys = apiKeys,
+                            onSelectThinkingLevel = onSelectThinkingLevel,
+                            onOpenVoiceConfig = {
+                                onDismiss()
+                                onOpenVoiceConfig()
+                            },
+                            onOpenTranslationConfig = {
+                                onDismiss()
+                                onOpenTranslationConfig()
+                            },
+                            onOpenApiKeys = {
+                                onDismiss()
+                                onOpenApiKeys()
+                            }
+                        )
+                    }
+
                     providersOrder.forEach { provider ->
                         val builtInForProvider = matchingBuiltIn.filter { it.provider == provider }
                         val customForProvider = if (provider == ModelProvider.CLOUDFLARE) matchingCustomCf else emptyList()
@@ -399,9 +523,9 @@ fun ModelConfigSheet(
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 ProviderSectionHeader(
                                     title = when (provider) {
-                                        ModelProvider.GEMINI -> "GOOGLE AI STUDIO · FREE"
+                                        ModelProvider.GEMINI -> "GOOGLE AI STUDIO · FREE TIER"
                                         ModelProvider.SARVAM -> "SARVAM AI"
-                                        ModelProvider.CLOUDFLARE -> "CLOUDFLARE WORKERS AI"
+                                        ModelProvider.CLOUDFLARE -> "CLOUDFLARE WORKERS AI · FREE NEURONS"
                                         ModelProvider.CUSTOM -> "CUSTOM ENDPOINT"
                                     },
                                     accent = accent,
@@ -432,6 +556,7 @@ fun ModelConfigSheet(
                                         title = title,
                                         tierBadge = model.tierBadge,
                                         subtitle = subtitle,
+                                        specChips = model.specChips,
                                         selected = isSelected,
                                         accent = accent,
                                         accentContainer = onyxColors.providerContainer(provider),
@@ -465,6 +590,7 @@ fun ModelConfigSheet(
                                         title = customModel.displayName,
                                         tierBadge = customModel.task.label,
                                         subtitle = customModel.modelId,
+                                        specChips = listOf("Custom CF", customModel.task.label),
                                         selected = isSelected,
                                         accent = accent,
                                         accentContainer = onyxColors.cloudflareContainer,
@@ -507,7 +633,11 @@ fun ModelConfigSheet(
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Text(
-                                text = "No matching models for \"$trimmedQuery\"",
+                                text = if (isSearching) {
+                                    "No matching models for \"$trimmedQuery\""
+                                } else {
+                                    "No models in this filter"
+                                },
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -574,7 +704,7 @@ fun ModelConfigSheet(
                                     color = MaterialTheme.colorScheme.onBackground
                                 )
                                 Text(
-                                    text = "Paste any @cf/… free-tier or partner model ID",
+                                    text = "Paste any @cf/… model ID or pick from extra free presets",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -583,6 +713,199 @@ fun ModelConfigSheet(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ActiveModelHeroCard(
+    settings: ChatSettings,
+    apiKeys: ApiKeysConfig,
+    onSelectThinkingLevel: (ThinkingLevelOption) -> Unit,
+    onOpenVoiceConfig: () -> Unit,
+    onOpenTranslationConfig: () -> Unit,
+    onOpenApiKeys: () -> Unit
+) {
+    val onyxColors = LocalOnyxColors.current
+    val provider = settings.effectiveProvider
+    val accent = onyxColors.providerAccent(provider)
+    val accentContainer = onyxColors.providerContainer(provider)
+    val isConfigured = apiKeys.isConfigured(provider)
+
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.52f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("active_model_hero_card")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(
+                            accent.copy(alpha = 0.09f),
+                            Color.Transparent
+                        )
+                    )
+                )
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(3.dp)
+                        .height(34.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(accent)
+                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "ACTIVE",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = accent
+                        )
+                        Text(
+                            text = "· ${provider.label}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        Text(
+                            text = if (settings.activeCustomCloudflareModel == null && settings.model == AiModelOption.CUSTOM_OPENAI) {
+                                apiKeys.customModelId.ifBlank { settings.effectiveDisplayName }
+                            } else {
+                                settings.effectiveDisplayName
+                            },
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onBackground,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = accentContainer
+                        ) {
+                            Text(
+                                text = settings.effectiveTierBadge,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = accent,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+
+                if (!isConfigured) {
+                    Surface(
+                        onClick = onOpenApiKeys,
+                        shape = RoundedCornerShape(999.dp),
+                        color = accent.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, accent.copy(alpha = 0.5f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Key,
+                                contentDescription = null,
+                                tint = accent,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = "Add key",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = accent
+                            )
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider(color = onyxColors.hairlineSubtle, thickness = 1.dp)
+
+            InlineSelectedControls(
+                settings = settings,
+                accent = accent,
+                onSelectThinkingLevel = onSelectThinkingLevel,
+                onOpenVoiceConfig = onOpenVoiceConfig,
+                onOpenTranslationConfig = onOpenTranslationConfig
+            )
+        }
+    }
+}
+
+@Composable
+private fun ProviderFilterChip(
+    label: String,
+    count: Int,
+    selected: Boolean,
+    accent: Color,
+    configured: Boolean?,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    val onyxColors = LocalOnyxColors.current
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(999.dp),
+        color = if (selected) accent.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(
+            1.dp,
+            if (selected) accent.copy(alpha = 0.65f) else onyxColors.hairlineSubtle
+        ),
+        modifier = Modifier
+            .height(34.dp)
+            .testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            if (configured != null) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (configured) onyxColors.successAccent
+                            else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                        )
+                )
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (selected) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
+            )
+            Text(
+                text = "$count",
+                style = MaterialTheme.typography.labelSmall,
+                color = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+            )
         }
     }
 }
@@ -637,7 +960,7 @@ private fun AddCloudflareModelPane(
                     color = MaterialTheme.colorScheme.onBackground
                 )
                 Text(
-                    text = "Native @cf/… models run on free daily Cloudflare neurons",
+                    text = "Native @cf/… models run on 10,000 free daily Cloudflare Neurons",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -669,7 +992,7 @@ private fun AddCloudflareModelPane(
                         errorText = null
                     },
                     label = { Text("Cloudflare Model ID") },
-                    placeholder = { Text("@cf/meta/llama-3.3-70b-instruct-fp8-fast") },
+                    placeholder = { Text("@cf/meta/llama-3.1-8b-instruct-fast") },
                     singleLine = true,
                     isError = errorText != null,
                     supportingText = errorText?.let { msg -> { Text(msg) } },
@@ -761,10 +1084,10 @@ private fun AddCloudflareModelPane(
 
             HorizontalDivider(color = onyxColors.hairlineSubtle)
 
-            // 2. 1-Tap Popular Free-Tier Native @cf/ Presets
+            // 2. 1-Tap Extra Free-Tier Native @cf/ Presets
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "POPULAR FREE-TIER NATIVE @cf/ MODELS",
+                    text = "MORE FREE-TIER NATIVE @cf/ MODELS",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -848,6 +1171,7 @@ private fun CompactModelRow(
     title: String,
     tierBadge: String,
     subtitle: String,
+    specChips: List<String>,
     selected: Boolean,
     accent: Color,
     accentContainer: Color,
@@ -950,6 +1274,31 @@ private fun CompactModelRow(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
+
+            if (specChips.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(top = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    specChips.take(3).forEach { chip ->
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(0.5.dp, onyxColors.hairlineSubtle)
+                        ) {
+                            Text(
+                                text = chip,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+            }
 
             AnimatedVisibility(
                 visible = selected,
@@ -1139,7 +1488,7 @@ private fun InlineSelectedControls(
                 ModelTask.TEXT_TO_IMAGE -> "Describe any scene to generate a downloadable high-resolution image."
                 ModelTask.IMAGE_TO_IMAGE -> "Attach a photo with + and describe how you want to edit or restyle it."
                 ModelTask.TEXT_TO_VIDEO -> "Describe motion, framing, and lighting to generate a playable MP4 clip."
-                ModelTask.STT -> "Tap the Mic button to record or attach an audio file for instant transcription."
+                ModelTask.STT -> "Tap Record or attach an audio file for instant transcription."
                 ModelTask.VISION -> "Attach a photo with + and ask anything about the image."
                 else -> "Ready to chat with full multi-turn conversation memory."
             }

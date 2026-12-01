@@ -13,10 +13,12 @@ import com.example.data.media.AudioPlaybackState
 import com.example.data.media.VoiceRecorderController
 import com.example.data.model.AiModelOption
 import com.example.data.model.AttachmentItem
+import com.example.data.model.AttachmentJsonCodec
 import com.example.data.model.ChatSettings
 import com.example.data.model.CustomCloudflareModel
 import com.example.data.model.CustomCloudflareModelCatalog
 import com.example.data.model.LiveStreamState
+import com.example.data.model.MediaRequirementValidator
 import com.example.data.model.ModelCapability
 import com.example.data.model.ModelProvider
 import com.example.data.model.ModelTask
@@ -156,30 +158,27 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     fun selectCapabilityDefault(capability: ModelCapability) {
         val keys = apiKeys.value
         val currentSettings = settings.value
-        if (capability == ModelCapability.CHAT &&
-            !keys.isConfigured(ModelProvider.GEMINI) &&
-            !keys.isConfigured(ModelProvider.SARVAM) &&
-            keys.isConfigured(ModelProvider.CLOUDFLARE)
-        ) {
-            val customChat = currentSettings.customCloudflareModels.firstOrNull { it.capability == ModelCapability.CHAT }
-            if (customChat != null) {
-                selectCustomCloudflareModel(customChat.modelId)
-                return
+        if (capability == ModelCapability.VIDEO) {
+            val customVideo = currentSettings.customCloudflareModels.firstOrNull { it.capability == ModelCapability.VIDEO }
+            if (customVideo != null) {
+                selectCustomCloudflareModel(customVideo.modelId)
             }
+            return
         }
         val target = when (capability) {
             ModelCapability.CHAT -> when {
                 keys.isConfigured(ModelProvider.GEMINI) -> AiModelOption.GEMINI_3_8_FLASH
+                keys.isConfigured(ModelProvider.CLOUDFLARE) -> AiModelOption.CF_LLAMA_3_3_70B_FAST
                 keys.isConfigured(ModelProvider.SARVAM) -> AiModelOption.SARVAM_105B
                 keys.isConfigured(ModelProvider.CUSTOM) -> AiModelOption.CUSTOM_OPENAI
                 else -> AiModelOption.GEMINI_3_8_FLASH
             }
-            ModelCapability.IMAGE -> AiModelOption.CF_SEEDREAM_5_5
-            ModelCapability.VIDEO -> AiModelOption.CF_SEEDANCE_1_5_PRO
+            ModelCapability.IMAGE -> AiModelOption.CF_FLUX_1_SCHNELL
+            ModelCapability.VIDEO -> AiModelOption.CF_FLUX_1_SCHNELL
             ModelCapability.AUDIO -> when {
                 keys.isConfigured(ModelProvider.GEMINI) -> AiModelOption.GEMINI_3_8_FLASH_TTS
+                keys.isConfigured(ModelProvider.CLOUDFLARE) -> AiModelOption.CF_DEEPGRAM_AURA_1
                 keys.isConfigured(ModelProvider.SARVAM) -> AiModelOption.SARVAM_BULBUL_V4
-                keys.isConfigured(ModelProvider.CLOUDFLARE) -> AiModelOption.CF_ELEVENLABS_V3
                 else -> AiModelOption.GEMINI_3_8_FLASH_TTS
             }
         }
@@ -282,18 +281,34 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         voiceRecorder.stopAndDiscard()
     }
 
-    fun sendMessage(rawPrompt: String) {
+    fun sendMessage(rawPrompt: String): Boolean {
         val prompt = rawPrompt.trim()
         val attachments = _pendingAttachments.value
-        if (prompt.isEmpty() && attachments.isEmpty()) return
+        if (prompt.isEmpty() && attachments.isEmpty()) return false
+
+        val currentSettings = settings.value
+        val historyAttachments = messages.value.flatMap { msg ->
+            AttachmentJsonCodec.decode(msg.attachmentsJson)
+                .filter { File(it.localFilePath).exists() }
+        }
+        val missingMediaWarning = MediaRequirementValidator.missingMediaMessage(
+            task = currentSettings.effectiveTask,
+            pendingAttachments = attachments,
+            historicalAttachments = historyAttachments
+        )
+        if (missingMediaWarning != null) {
+            _snackbarEvents.tryEmit(missingMediaWarning)
+            return false
+        }
 
         _pendingAttachments.value = emptyList()
         coordinator.sendMessage(
             threadId = _activeThreadId.value,
             promptText = prompt,
             attachments = attachments,
-            settings = settings.value
+            settings = currentSettings
         )
+        return true
     }
 
     fun editAndResendPrompt(userMessageId: String, newPromptText: String) {

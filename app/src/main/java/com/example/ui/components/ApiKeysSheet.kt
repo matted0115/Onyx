@@ -321,7 +321,7 @@ private fun CloudflareApiCard(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = "Text, Vision, Translation, Image, Video, TTS & STT · dash.cloudflare.com",
+                    text = "Free 10K daily Neurons · Llama 4/3.3, Qwen, FLUX, Aura TTS, Whisper & Nova-3 · dash.cloudflare.com",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
                     modifier = Modifier

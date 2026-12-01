@@ -35,6 +35,7 @@ import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.TextFields
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Pause
@@ -90,6 +91,7 @@ import com.example.data.model.ModelTask
 import com.example.data.model.ThinkingLevelOption
 import com.example.data.preferences.ApiKeysConfig
 import com.example.ui.markdown.MarkdownBlock
+import com.example.ui.markdown.MarkdownLink
 import com.example.ui.markdown.OnyxMarkdownContent
 import com.example.ui.markdown.OnyxThoughtMarkdownContent
 import com.example.ui.markdown.ParsedMarkdownDocument
@@ -232,6 +234,8 @@ fun AssistantMessageItem(
     onSeekAudio: (String, Int) -> Unit,
     onViewCode: (MarkdownBlock.CodeBlock) -> Unit,
     onDownloadCode: (MarkdownBlock.CodeBlock) -> Unit,
+    onLongPressLink: (MarkdownLink) -> Unit = {},
+    onSelectText: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val onyxColors = LocalOnyxColors.current
@@ -424,7 +428,8 @@ fun AssistantMessageItem(
                         ) {
                             OnyxThoughtMarkdownContent(
                                 text = effectiveThought,
-                                isStreaming = isGenerating && effectiveAnswer.isBlank()
+                                isStreaming = isGenerating && effectiveAnswer.isBlank(),
+                                onLongPressLink = onLongPressLink
                             )
                         }
                     }
@@ -494,7 +499,8 @@ fun AssistantMessageItem(
                 document = parsedDoc,
                 isStreaming = isGenerating,
                 onViewCode = onViewCode,
-                onDownloadCode = onDownloadCode
+                onDownloadCode = onDownloadCode,
+                onLongPressLink = onLongPressLink
             )
         } else if (effectiveAnswer.isNotBlank()) {
             val immediateDoc = remember(effectiveAnswer) {
@@ -504,14 +510,18 @@ fun AssistantMessageItem(
                 document = immediateDoc,
                 isStreaming = isGenerating,
                 onViewCode = onViewCode,
-                onDownloadCode = onDownloadCode
+                onDownloadCode = onDownloadCode,
+                onLongPressLink = onLongPressLink
             )
         }
 
         // Dedicated Links & References strip whenever the response includes links or citations
         if (parsedDoc.links.isNotEmpty()) {
             Spacer(modifier = Modifier.height(10.dp))
-            SourcesLinksStrip(links = parsedDoc.links)
+            SourcesLinksStrip(
+                links = parsedDoc.links,
+                onLongPressLink = onLongPressLink
+            )
         }
 
         // Error card with Retry, API Keys shortcut, and smart alternate-provider fallback
@@ -671,6 +681,23 @@ fun AssistantMessageItem(
                         onDismissRequest = { overflowExpanded = false },
                         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
                     ) {
+                        if (effectiveAnswer.isNotBlank()) {
+                            DropdownMenuItem(
+                                text = { Text("Select text", color = MaterialTheme.colorScheme.onBackground) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Outlined.TextFields,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                onClick = {
+                                    overflowExpanded = false
+                                    onSelectText(effectiveAnswer)
+                                }
+                            )
+                        }
                         DropdownMenuItem(
                             text = { Text("Delete response", color = MaterialTheme.colorScheme.error) },
                             leadingIcon = {
@@ -967,6 +994,7 @@ private fun formatSize(bytes: Long): String = when {
 private fun pickAlternateModel(currentProvider: ModelProvider, keys: ApiKeysConfig): AiModelOption? {
     val candidates = listOf(
         AiModelOption.GEMINI_3_8_FLASH,
+        AiModelOption.CF_LLAMA_3_3_70B_FAST,
         AiModelOption.SARVAM_105B,
         AiModelOption.CUSTOM_OPENAI
     ).filter { it.provider != currentProvider }

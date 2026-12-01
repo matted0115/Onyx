@@ -1,6 +1,11 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -80,6 +85,7 @@ fun ChatComposer(
     onDraftChange: (String) -> Unit,
     settings: ChatSettings,
     pendingAttachments: List<AttachmentItem>,
+    hasMediaInThread: Boolean = false,
     isGenerating: Boolean,
     isRecordingVoice: Boolean,
     onSend: () -> Unit,
@@ -99,6 +105,11 @@ fun ChatComposer(
     val haptics = LocalHapticFeedback.current
     var showAttachMenu by remember { mutableStateOf(false) }
     var isFocused by remember { mutableStateOf(false) }
+
+    val requiredAttachment = settings.effectiveTask.requiredAttachmentType
+    val hasPendingRequiredMedia = requiredAttachment == null ||
+        pendingAttachments.any { it.type == requiredAttachment }
+    val needsMediaBeforeSend = requiredAttachment != null && !hasPendingRequiredMedia && !hasMediaInThread
 
     val canSend = (draft.isNotBlank() || pendingAttachments.isNotEmpty()) && !isRecordingVoice
     val accent = onyxColors.providerAccent(settings.effectiveProvider)
@@ -140,6 +151,21 @@ fun ChatComposer(
                 .widthIn(max = 760.dp)
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
+                AnimatedVisibility(
+                    visible = needsMediaBeforeSend && !isRecordingVoice,
+                    enter = fadeIn() + expandVertically(),
+                    exit = fadeOut() + shrinkVertically()
+                ) {
+                    MediaRequirementBanner(
+                        requiredType = requiredAttachment ?: AttachmentType.IMAGE,
+                        modelShortName = settings.effectiveShortName,
+                        accent = accent,
+                        onPickPhotos = onPickPhotos,
+                        onPickAudio = onPickAudio,
+                        onToggleVoiceRecord = onToggleVoiceRecord
+                    )
+                }
+
                 if (pendingAttachments.isNotEmpty()) {
                     Row(
                         modifier = Modifier
@@ -629,6 +655,123 @@ private fun PendingAttachmentPill(
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(14.dp)
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MediaRequirementBanner(
+    requiredType: AttachmentType,
+    modelShortName: String,
+    accent: androidx.compose.ui.graphics.Color,
+    onPickPhotos: () -> Unit,
+    onPickAudio: () -> Unit,
+    onToggleVoiceRecord: () -> Unit
+) {
+    val onyxColors = LocalOnyxColors.current
+    val isAudio = requiredType == AttachmentType.AUDIO
+
+    Surface(
+        shape = RoundedCornerShape(topStart = 23.dp, topEnd = 23.dp),
+        color = accent.copy(alpha = 0.09f),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("media_requirement_banner")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = if (isAudio) Icons.Outlined.GraphicEq else Icons.Outlined.Image,
+                contentDescription = null,
+                tint = accent,
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                text = if (isAudio) {
+                    "Audio needed for $modelShortName"
+                } else {
+                    "Photo needed for $modelShortName"
+                },
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.9f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+
+            if (isAudio) {
+                Surface(
+                    onClick = onToggleVoiceRecord,
+                    shape = RoundedCornerShape(999.dp),
+                    color = accent.copy(alpha = 0.18f),
+                    border = BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
+                    modifier = Modifier.testTag("banner_record_audio_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Mic,
+                            contentDescription = null,
+                            tint = accent,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = "Record",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = accent
+                        )
+                    }
+                }
+
+                Surface(
+                    onClick = onPickAudio,
+                    shape = RoundedCornerShape(999.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, onyxColors.hairlineStrong),
+                    modifier = Modifier.testTag("banner_pick_audio_button")
+                ) {
+                    Text(
+                        text = "File",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
+                }
+            } else {
+                Surface(
+                    onClick = onPickPhotos,
+                    shape = RoundedCornerShape(999.dp),
+                    color = accent.copy(alpha = 0.18f),
+                    border = BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
+                    modifier = Modifier.testTag("banner_pick_photo_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Image,
+                            contentDescription = null,
+                            tint = accent,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = "Add photo",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = accent
+                        )
+                    }
                 }
             }
         }

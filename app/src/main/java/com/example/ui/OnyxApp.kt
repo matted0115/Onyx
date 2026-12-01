@@ -58,21 +58,27 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.local.ChatMessageEntity
 import com.example.data.model.AttachmentItem
+import com.example.data.model.AttachmentJsonCodec
+import com.example.data.model.AttachmentType
 import com.example.ui.components.ApiKeysSheet
 import com.example.ui.components.AssistantMessageItem
 import com.example.ui.components.ChatComposer
 import com.example.ui.components.CodeViewerOverlay
 import com.example.ui.components.EmptyChatCanvas
 import com.example.ui.components.ImageLightboxOverlay
+import com.example.ui.components.LinkActionsSheet
 import com.example.ui.components.ModelConfigSheet
 import com.example.ui.components.OnyxTopBar
 import com.example.ui.components.PromptActionsSheet
+import com.example.ui.components.SelectableTextSheet
 import com.example.ui.components.ThreadDrawerContent
 import com.example.ui.components.TranslationLanguageSheet
 import com.example.ui.components.UserMessageItem
 import com.example.ui.components.VideoPlayerOverlay
 import com.example.ui.components.VoiceConfigSheet
 import com.example.ui.markdown.MarkdownBlock
+import com.example.ui.markdown.MarkdownLink
+import com.example.ui.markdown.openSafeExternalUrl
 import com.example.ui.theme.LocalOnyxColors
 import kotlinx.coroutines.launch
 
@@ -93,6 +99,8 @@ fun OnyxApp(viewModel: ChatViewModel) {
     var activeCodeViewer by remember { mutableStateOf<MarkdownBlock.CodeBlock?>(null) }
     var activeVideoPlayer by remember { mutableStateOf<AttachmentItem?>(null) }
     var pendingSaveAsCode by remember { mutableStateOf<MarkdownBlock.CodeBlock?>(null) }
+    var activeLinkActions by remember { mutableStateOf<MarkdownLink?>(null) }
+    var selectableTextContent by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
         viewModel.snackbarEvents.collect { message ->
@@ -233,6 +241,8 @@ fun OnyxApp(viewModel: ChatViewModel) {
                 ChatFeedHost(
                     viewModel = viewModel,
                     onLongPressUserMessage = { selectedPromptMessage = it },
+                    onLongPressLink = { activeLinkActions = it },
+                    onSelectText = { selectableTextContent = it },
                     onOpenImage = { lightboxPath = it },
                     onOpenVideo = { activeVideoPlayer = it },
                     onViewCode = { activeCodeViewer = it },
@@ -358,6 +368,34 @@ fun OnyxApp(viewModel: ChatViewModel) {
                 onDismiss = { activeVideoPlayer = null }
             )
         }
+
+        activeLinkActions?.let { link ->
+            LinkActionsSheet(
+                link = link,
+                onOpenUrl = { openSafeExternalUrl(context, link.url) },
+                onCopyUrl = {
+                    clipboard.setText(AnnotatedString(link.url))
+                    viewModel.notify("Link URL copied")
+                },
+                onCopyLabel = {
+                    clipboard.setText(AnnotatedString(link.label))
+                    viewModel.notify("Link text copied")
+                },
+                onShareUrl = { shareText(link.url) },
+                onDismiss = { activeLinkActions = null }
+            )
+        }
+
+        selectableTextContent?.let { content ->
+            SelectableTextSheet(
+                text = content,
+                onCopyAll = {
+                    clipboard.setText(AnnotatedString(content))
+                    viewModel.notify("Response copied")
+                },
+                onDismiss = { selectableTextContent = null }
+            )
+        }
     }
 }
 
@@ -415,6 +453,8 @@ private fun ThreadDrawerHost(
 private fun ChatFeedHost(
     viewModel: ChatViewModel,
     onLongPressUserMessage: (ChatMessageEntity) -> Unit,
+    onLongPressLink: (MarkdownLink) -> Unit,
+    onSelectText: (String) -> Unit,
     onOpenImage: (String) -> Unit,
     onOpenVideo: (AttachmentItem) -> Unit,
     onViewCode: (MarkdownBlock.CodeBlock) -> Unit,
@@ -463,6 +503,14 @@ private fun ChatFeedHost(
                     if (!apiKeys.isConfigured(settings.effectiveProvider)) {
                         viewModel.notify("Add your ${settings.effectiveProvider.label} API key first")
                         onOpenApiKeys()
+                    } else if (settings.effectiveTask.requiredAttachmentType != null) {
+                        viewModel.loadPromptIntoComposer(prompt)
+                        val mediaLabel = if (settings.effectiveTask.requiredAttachmentType == AttachmentType.AUDIO) {
+                            "Record or attach an audio file, then tap Send"
+                        } else {
+                            "Tap Add photo below, then send your prompt"
+                        }
+                        viewModel.notify(mediaLabel)
                     } else {
                         viewModel.sendMessage(prompt)
                     }
@@ -510,6 +558,8 @@ private fun ChatFeedHost(
                             onSeekAudio = viewModel::seekAudio,
                             onViewCode = onViewCode,
                             onDownloadCode = viewModel::downloadCodeFile,
+                            onLongPressLink = onLongPressLink,
+                            onSelectText = onSelectText,
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
@@ -567,12 +617,24 @@ private fun ChatComposerHost(
     onPickFiles: () -> Unit
 ) {
     val activeThreadId by viewModel.activeThreadId.collectAsStateWithLifecycle()
+    val messages by viewModel.messages.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val apiKeys by viewModel.apiKeys.collectAsStateWithLifecycle()
     val pendingAttachments by viewModel.pendingAttachments.collectAsStateWithLifecycle()
     val activeThreadIds by viewModel.activeThreadIds.collectAsStateWithLifecycle()
     val isRecordingVoice by viewModel.isRecordingVoice.collectAsStateWithLifecycle()
     val isGenerating = activeThreadId in activeThreadIds
+
+    val requiredType = settings.effectiveTask.requiredAttachmentType
+    val hasMediaInThread = remember(messages, requiredType) {
+        if (requiredType == null) {
+            false
+        } else {
+            messages.any { msg ->
+                AttachmentJsonCodec.decode(msg.attachmentsJson).any { it.type == requiredType }
+            }
+        }
+    }
 
     var draft by rememberSaveable(activeThreadId) { mutableStateOf("") }
 
@@ -587,6 +649,7 @@ private fun ChatComposerHost(
         onDraftChange = { draft = it },
         settings = settings,
         pendingAttachments = pendingAttachments,
+        hasMediaInThread = hasMediaInThread,
         isGenerating = isGenerating,
         isRecordingVoice = isRecordingVoice,
         onSend = {
@@ -595,8 +658,9 @@ private fun ChatComposerHost(
                 onOpenApiKeys()
             } else {
                 val text = draft
-                draft = ""
-                viewModel.sendMessage(text)
+                if (viewModel.sendMessage(text)) {
+                    draft = ""
+                }
             }
         },
         onStop = viewModel::cancelGeneration,
