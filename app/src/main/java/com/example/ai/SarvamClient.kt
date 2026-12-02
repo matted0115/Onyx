@@ -36,6 +36,7 @@ object SarvamClient {
         messages: List<SarvamChatMessage>,
         thinkingLevel: ThinkingLevelOption,
         sessionAffinity: String,
+        temperature: Float? = null,
         onDelta: (thoughtChunk: String, answerChunk: String) -> Unit
     ) = withContext(Dispatchers.IO) {
         val cleanKey = requireSarvamKey(apiKey)
@@ -51,10 +52,15 @@ object SarvamClient {
                 reasoningEffort = effort,
                 includeNullEffort = thinkingLevel == ThinkingLevelOption.OFF,
                 sessionAffinity = sessionAffinity,
+                temperature = temperature,
                 onDelta = onDelta
             )
         } catch (e: ProviderHttpException) {
-            if (e.code == 400 && e.message.orEmpty().contains("reasoning", ignoreCase = true)) {
+            if (e.code == 400 && (
+                    e.message.orEmpty().contains("reasoning", ignoreCase = true) ||
+                        e.message.orEmpty().contains("temperature", ignoreCase = true)
+                    )
+            ) {
                 executeStreamRequest(
                     apiKey = cleanKey,
                     modelId = modelId,
@@ -62,6 +68,7 @@ object SarvamClient {
                     reasoningEffort = null,
                     includeNullEffort = false,
                     sessionAffinity = sessionAffinity,
+                    temperature = null,
                     onDelta = onDelta
                 )
             } else {
@@ -165,6 +172,7 @@ object SarvamClient {
         reasoningEffort: String?,
         includeNullEffort: Boolean,
         sessionAffinity: String,
+        temperature: Float?,
         onDelta: (thoughtChunk: String, answerChunk: String) -> Unit
     ) {
         val msgArray = JSONArray().apply {
@@ -182,6 +190,9 @@ object SarvamClient {
             put("model", modelId)
             put("messages", msgArray)
             put("stream", true)
+            if (temperature != null) {
+                put("temperature", temperature.toDouble())
+            }
             if (reasoningEffort != null) {
                 put("reasoning_effort", reasoningEffort)
             } else if (includeNullEffort) {

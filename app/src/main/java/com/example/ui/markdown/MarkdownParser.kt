@@ -100,7 +100,9 @@ data class ParsedDiagram(
 
 enum class ChartKind {
     PIE,
-    BAR
+    BAR,
+    LINE,
+    AREA
 }
 
 @Immutable
@@ -116,6 +118,32 @@ data class ParsedChart(
     val items: List<ChartDatum>,
     val rawSource: String
 )
+
+@Immutable
+data class TimelineMilestone(
+    val period: String,
+    val title: String,
+    val details: List<String> = emptyList()
+)
+
+@Immutable
+sealed interface JsonTreeNode {
+    @Immutable
+    data class ObjectNode(val entries: List<Pair<String, JsonTreeNode>>) : JsonTreeNode
+
+    @Immutable
+    data class ArrayNode(val items: List<JsonTreeNode>) : JsonTreeNode
+
+    @Immutable
+    data class PrimitiveNode(val displayValue: String, val kind: JsonPrimitiveKind) : JsonTreeNode
+}
+
+enum class JsonPrimitiveKind {
+    STRING,
+    NUMBER,
+    BOOLEAN,
+    NULL
+}
 
 @Immutable
 data class ParsedMarkdownDocument(
@@ -161,6 +189,21 @@ sealed interface MarkdownBlock {
     @Immutable
     data class ChartBlock(
         val chart: ParsedChart,
+        val fallbackCodeBlock: CodeBlock
+    ) : MarkdownBlock
+
+    @Immutable
+    data class TimelineBlock(
+        val title: String,
+        val milestones: List<TimelineMilestone>,
+        val rawSource: String,
+        val fallbackCodeBlock: CodeBlock
+    ) : MarkdownBlock
+
+    @Immutable
+    data class JsonTreeBlock(
+        val root: JsonTreeNode,
+        val rawJson: String,
         val fallbackCodeBlock: CodeBlock
     ) : MarkdownBlock
 
@@ -294,9 +337,30 @@ fun formatMathExpression(raw: String): String {
     var out = raw.trim()
     if (out.isEmpty()) return ""
 
-    out = Regex("""\\(?:text|mathrm|mathbf|mathit|operatorname|mathbb)\{([^{}]*)\}""").replace(out) { it.groupValues[1] }
+    // Handle multi-line environments (\begin{matrix}, \begin{pmatrix}, \begin{bmatrix}, \begin{aligned}, \begin{cases})
+    out = Regex("""\\begin\{([a-zA-Z*]+)\}([\s\S]*?)\\end\{\1\}""").replace(out) { m ->
+        val env = m.groupValues[1].lowercase(Locale.US)
+        val body = m.groupValues[2].trim()
+        val rows = body.split("""\\""").map { it.trim() }.filter { it.isNotEmpty() }
+        val formattedRows = rows.map { row ->
+            row.split('&').joinToString(if ("align" in env || "cases" in env) " " else "  ") { it.trim() }
+        }
+        when {
+            "pmatrix" in env -> formattedRows.joinToString("\n") { "( $it )" }
+            "bmatrix" in env -> formattedRows.joinToString("\n") { "[ $it ]" }
+            "vmatrix" in env -> formattedRows.joinToString("\n") { "| $it |" }
+            "cases" in env -> formattedRows.joinToString("\n") { "{ $it" }
+            else -> formattedRows.joinToString("\n")
+        }
+    }
+
+    out = Regex("""\\(?:text|mathrm|mathbf|mathit|operatorname|mathbb|mathcal|mathsf)\{([^{}]*)\}""").replace(out) { it.groupValues[1] }
+    out = Regex("""\\(?:overline|bar)\{([^{}]+)\}""").replace(out) { "${it.groupValues[1]}̄" }
+    out = Regex("""\\(?:hat|widehat)\{([^{}]+)\}""").replace(out) { "${it.groupValues[1]}̂" }
+    out = Regex("""\\vec\{([^{}]+)\}""").replace(out) { "${it.groupValues[1]}⃗" }
+
     var guard = 0
-    val fracRegex = Regex("""\\d?frac\{([^{}]+)\}\{([^{}]+)\}""")
+    val fracRegex = Regex("""\\(?:d|t)?frac\{([^{}]+)\}\{([^{}]+)\}""")
     while (fracRegex.containsMatchIn(out) && guard++ < 6) {
         out = fracRegex.replace(out) { m ->
             val num = m.groupValues[1].trim()
@@ -305,6 +369,9 @@ fun formatMathExpression(raw: String): String {
             val dStr = if (den.length <= 2 && ' ' !in den) den else "($den)"
             "$nStr/$dStr"
         }
+    }
+    out = Regex("""\\binom\{([^{}]+)\}\{([^{}]+)\}""").replace(out) { m ->
+        "C(${m.groupValues[1].trim()}, ${m.groupValues[2].trim()})"
     }
     out = Regex("""\\sqrt\[(\d+)\]\{([^{}]+)\}""").replace(out) { m ->
         "${toSuperscript(m.groupValues[1])}√(${m.groupValues[2].trim()})"
@@ -317,26 +384,31 @@ fun formatMathExpression(raw: String): String {
     val symbols = listOf(
         "\\alpha" to "α", "\\beta" to "β", "\\gamma" to "γ", "\\delta" to "δ",
         "\\epsilon" to "ε", "\\varepsilon" to "ε", "\\zeta" to "ζ", "\\eta" to "η",
-        "\\theta" to "θ", "\\iota" to "ι", "\\kappa" to "κ", "\\lambda" to "λ",
+        "\\theta" to "θ", "\\vartheta" to "ϑ", "\\iota" to "ι", "\\kappa" to "κ", "\\lambda" to "λ",
         "\\mu" to "μ", "\\nu" to "ν", "\\xi" to "ξ", "\\pi" to "π", "\\rho" to "ρ",
-        "\\sigma" to "σ", "\\tau" to "τ", "\\phi" to "φ", "\\varphi" to "φ",
+        "\\sigma" to "σ", "\\tau" to "τ", "\\upsilon" to "υ", "\\phi" to "φ", "\\varphi" to "φ",
         "\\chi" to "χ", "\\psi" to "ψ", "\\omega" to "ω",
         "\\Gamma" to "Γ", "\\Delta" to "Δ", "\\Theta" to "Θ", "\\Lambda" to "Λ",
         "\\Sigma" to "Σ", "\\Pi" to "Π", "\\Phi" to "Φ", "\\Psi" to "Ψ", "\\Omega" to "Ω",
         "\\times" to "×", "\\cdot" to "·", "\\div" to "÷", "\\pm" to "±", "\\mp" to "∓",
         "\\leq" to "≤", "\\le" to "≤", "\\geq" to "≥", "\\ge" to "≥", "\\neq" to "≠", "\\ne" to "≠",
-        "\\approx" to "≈", "\\equiv" to "≡", "\\sim" to "∼", "\\propto" to "∝", "\\infty" to "∞",
-        "\\sum" to "∑", "\\prod" to "∏", "\\int" to "∫", "\\oint" to "∮",
-        "\\partial" to "∂", "\\nabla" to "∇", "\\emptyset" to "∅",
-        "\\forall" to "∀", "\\exists" to "∃", "\\in" to "∈", "\\notin" to "∉",
-        "\\subset" to "⊂", "\\subseteq" to "⊆", "\\cup" to "∪", "\\cap" to "∩",
-        "\\land" to "∧", "\\lor" to "∨", "\\neg" to "¬",
-        "\\Rightarrow" to "⇒", "\\Leftarrow" to "⇐", "\\Leftrightarrow" to "⇔",
-        "\\rightarrow" to "→", "\\to" to "→", "\\leftarrow" to "←", "\\mapsto" to "↦",
-        "\\ldots" to "…", "\\cdots" to "⋯", "\\degree" to "°", "\\angle" to "∠",
+        "\\approx" to "≈", "\\cong" to "≅", "\\equiv" to "≡", "\\sim" to "∼", "\\propto" to "∝", "\\infty" to "∞",
+        "\\iint" to "∬", "\\iiint" to "∭", "\\oint" to "∮", "\\int" to "∫",
+        "\\sum" to "∑", "\\prod" to "∏", "\\lim" to "lim",
+        "\\sin" to "sin", "\\cos" to "cos", "\\tan" to "tan", "\\log" to "log", "\\ln" to "ln", "\\exp" to "exp",
+        "\\partial" to "∂", "\\nabla" to "∇", "\\emptyset" to "∅", "\\varnothing" to "∅",
+        "\\forall" to "∀", "\\exists" to "∃", "\\nexists" to "∄", "\\in" to "∈", "\\notin" to "∉",
+        "\\subseteq" to "⊆", "\\supseteq" to "⊇", "\\subset" to "⊂", "\\supset" to "⊃",
+        "\\cup" to "∪", "\\cap" to "∩", "\\setminus" to "∖",
+        "\\land" to "∧", "\\lor" to "∨", "\\neg" to "¬", "\\oplus" to "⊕", "\\otimes" to "⊗",
+        "\\therefore" to "∴", "\\because" to "∵", "\\perp" to "⊥", "\\parallel" to "∥",
+        "\\Rightarrow" to "⇒", "\\Leftarrow" to "⇐", "\\Leftrightarrow" to "⇔", "\\iff" to "⇔",
+        "\\implies" to "⇒", "\\rightarrow" to "→", "\\to" to "→", "\\leftarrow" to "←", "\\mapsto" to "↦",
+        "\\ldots" to "…", "\\cdots" to "⋯", "\\dots" to "…", "\\degree" to "°", "\\angle" to "∠",
         "\\left(" to "(", "\\right)" to ")", "\\left[" to "[", "\\right]" to "]",
         "\\left\\{" to "{", "\\right\\}" to "}", "\\left|" to "|", "\\right|" to "|",
-        "\\," to " ", "\\;" to " ", "\\quad" to "  ", "\\!" to ""
+        "\\{" to "{", "\\}" to "}", "\\|" to "‖",
+        "\\," to " ", "\\;" to " ", "\\quad" to "  ", "\\qquad" to "   ", "\\!" to "", "\\\\" to "\n"
     )
     symbols.forEach { (cmd, sym) ->
         if (cmd in out) out = out.replace(cmd, sym)
@@ -347,7 +419,9 @@ fun formatMathExpression(raw: String): String {
     out = Regex("""_\{([^{}]+)\}""").replace(out) { m -> toSubscript(m.groupValues[1]) }
     out = Regex("""_([0-9ijkmnx])""").replace(out) { m -> toSubscript(m.groupValues[1]) }
 
-    return out.replace(Regex("""\s{2,}"""), " ").trim()
+    return out.lines().joinToString("\n") { line ->
+        line.replace(Regex("""[ \t]{3,}"""), "  ").trim()
+    }.trim()
 }
 
 private fun toSuperscript(s: String): String {
@@ -528,6 +602,38 @@ fun parseMarkdownDocument(markdown: String): ParsedMarkdownDocument {
 
 fun parseMarkdownBlocks(markdown: String): List<MarkdownBlock> =
     parseMarkdownDocument(markdown).blocks
+
+/**
+ * Process-wide thread-safe LRU cache (64 entries) of parsed [ParsedMarkdownDocument] instances.
+ * Eliminates redundant re-parsing when scrolling back and forth through long chats (0ms / 120fps)
+ * and saves CPU/battery on repeated recompositions.
+ */
+object MarkdownDocumentCache {
+    private const val MAX_ENTRIES = 64
+    private val cache = object : LinkedHashMap<String, ParsedMarkdownDocument>(MAX_ENTRIES + 1, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ParsedMarkdownDocument>?): Boolean {
+            return size > MAX_ENTRIES
+        }
+    }
+
+    fun getOrParse(markdown: String): ParsedMarkdownDocument {
+        if (markdown.isBlank()) return ParsedMarkdownDocument(emptyList())
+        synchronized(cache) {
+            cache[markdown]?.let { return it }
+        }
+        val parsed = parseMarkdownDocument(markdown)
+        synchronized(cache) {
+            cache[markdown] = parsed
+        }
+        return parsed
+    }
+
+    fun clear() {
+        synchronized(cache) {
+            cache.clear()
+        }
+    }
+}
 
 private fun isClosingFence(trimmedLine: String, fenceChar: Char, minLength: Int): Boolean {
     if (trimmedLine.length < minLength) return false
@@ -1045,14 +1151,51 @@ private fun routeSpecializedCodeBlock(
         parseMermaidXyChart(codeBlock.code)?.let { chart ->
             return MarkdownBlock.ChartBlock(chart = chart, fallbackCodeBlock = codeBlock)
         }
+        parseMermaidTimeline(codeBlock.code)?.let { (title, milestones) ->
+            return MarkdownBlock.TimelineBlock(
+                title = title,
+                milestones = milestones,
+                rawSource = codeBlock.code,
+                fallbackCodeBlock = codeBlock
+            )
+        }
+        parseMermaidGantt(codeBlock.code)?.let { (title, milestones) ->
+            return MarkdownBlock.TimelineBlock(
+                title = title,
+                milestones = milestones,
+                rawSource = codeBlock.code,
+                fallbackCodeBlock = codeBlock
+            )
+        }
         parseMermaidDiagram(codeBlock.code)?.let { diagram ->
             return MarkdownBlock.DiagramBlock(diagram = diagram, fallbackCodeBlock = codeBlock)
         }
     }
 
-    if (isClosed && (lang == "chart" || lang == "json-chart" || lang == "pie" || lang == "bar")) {
-        parseJsonChart(codeBlock.code, defaultKind = if (lang == "pie") ChartKind.PIE else ChartKind.BAR)?.let { chart ->
+    if (isClosed && (lang == "chart" || lang == "json-chart" || lang == "pie" || lang == "bar" || lang == "line" || lang == "area")) {
+        val defaultKind = when (lang) {
+            "pie" -> ChartKind.PIE
+            "line" -> ChartKind.LINE
+            "area" -> ChartKind.AREA
+            else -> ChartKind.BAR
+        }
+        parseJsonChart(codeBlock.code, defaultKind = defaultKind)?.let { chart ->
             return MarkdownBlock.ChartBlock(chart = chart, fallbackCodeBlock = codeBlock)
+        }
+    }
+
+    // Interactive JSON Tree Inspector for complete valid structured JSON payloads
+    if (isClosed && (lang == "json" || lang == "jsonc") && codeBlock.code.length in 10..24_000) {
+        parseJsonTree(codeBlock.code)?.let { root ->
+            if (root is JsonTreeNode.ObjectNode && root.entries.isNotEmpty() ||
+                root is JsonTreeNode.ArrayNode && root.items.isNotEmpty()
+            ) {
+                return MarkdownBlock.JsonTreeBlock(
+                    root = root,
+                    rawJson = codeBlock.code,
+                    fallbackCodeBlock = codeBlock
+                )
+            }
         }
     }
 
@@ -1084,9 +1227,10 @@ internal fun parseMermaidXyChart(source: String): ParsedChart? {
     val lines = source.lines().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("%%") }
     if (lines.isEmpty() || !lines.first().lowercase(Locale.US).startsWith("xychart")) return null
 
-    var title = "Bar Chart"
+    var title = "Chart"
     var labels = emptyList<String>()
     var values = emptyList<Double>()
+    var chartKind = ChartKind.BAR
 
     for (line in lines.drop(1)) {
         val lower = line.lowercase(Locale.US)
@@ -1098,10 +1242,18 @@ internal fun parseMermaidXyChart(source: String): ParsedChart? {
                     labels = bracket.split(',').map { it.trim().trim('"', '\'') }.filter { it.isNotEmpty() }
                 }
             }
-            lower.startsWith("bar ") || lower.startsWith("line ") -> {
+            lower.startsWith("line ") -> {
                 val bracket = line.substringAfter('[', "").substringBeforeLast(']', "")
                 if (bracket.isNotBlank()) {
                     values = bracket.split(',').mapNotNull { it.trim().toDoubleOrNull() }
+                    chartKind = ChartKind.LINE
+                }
+            }
+            lower.startsWith("bar ") -> {
+                val bracket = line.substringAfter('[', "").substringBeforeLast(']', "")
+                if (bracket.isNotBlank()) {
+                    values = bracket.split(',').mapNotNull { it.trim().toDoubleOrNull() }
+                    chartKind = ChartKind.BAR
                 }
             }
         }
@@ -1110,7 +1262,244 @@ internal fun parseMermaidXyChart(source: String): ParsedChart? {
     val items = values.mapIndexed { idx, v ->
         ChartDatum(label = labels.getOrElse(idx) { "Item ${idx + 1}" }, value = v)
     }
-    return ParsedChart(ChartKind.BAR, title, items, source)
+    val resolvedTitle = if (title == "Chart") {
+        if (chartKind == ChartKind.LINE) "Trend Chart" else "Bar Chart"
+    } else {
+        title
+    }
+    return ParsedChart(chartKind, resolvedTitle, items, source)
+}
+
+internal fun parseMermaidTimeline(source: String): Pair<String, List<TimelineMilestone>>? {
+    val lines = source.lines().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("%%") }
+    if (lines.isEmpty() || !lines.first().lowercase(Locale.US).startsWith("timeline")) return null
+
+    var title = "Timeline"
+    var currentSection = ""
+    val milestones = ArrayList<TimelineMilestone>()
+
+    for (line in lines.drop(1)) {
+        val lower = line.lowercase(Locale.US)
+        when {
+            lower.startsWith("title ") -> title = line.drop(6).trim()
+            lower.startsWith("section ") -> currentSection = line.drop(8).trim()
+            ':' in line -> {
+                val parts = line.split(':').map { it.trim() }.filter { it.isNotEmpty() }
+                if (parts.size >= 2) {
+                    val period = if (currentSection.isNotBlank()) "$currentSection · ${parts[0]}" else parts[0]
+                    milestones += TimelineMilestone(
+                        period = period,
+                        title = parts[1],
+                        details = parts.drop(2)
+                    )
+                }
+            }
+        }
+    }
+    return if (milestones.isNotEmpty()) title to milestones else null
+}
+
+internal fun parseMermaidGantt(source: String): Pair<String, List<TimelineMilestone>>? {
+    val lines = source.lines().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("%%") }
+    if (lines.isEmpty() || !lines.first().lowercase(Locale.US).startsWith("gantt")) return null
+
+    var title = "Project Roadmap"
+    var currentSection = ""
+    val milestones = ArrayList<TimelineMilestone>()
+
+    for (line in lines.drop(1)) {
+        val lower = line.lowercase(Locale.US)
+        when {
+            lower.startsWith("title ") -> title = line.drop(6).trim()
+            lower.startsWith("dateformat") || lower.startsWith("axisformat") || lower.startsWith("excludes") -> continue
+            lower.startsWith("section ") -> currentSection = line.drop(8).trim()
+            ':' in line -> {
+                val taskName = line.substringBefore(':').trim()
+                val metaRaw = line.substringAfter(':').trim()
+                if (taskName.isNotEmpty()) {
+                    val metaParts = metaRaw.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+                    val scheduleLabel = metaParts.lastOrNull().orEmpty()
+                    val period = listOf(currentSection, scheduleLabel).filter { it.isNotBlank() }.joinToString(" · ")
+                        .ifBlank { "Phase" }
+                    val tags = metaParts.dropLast(1).filter {
+                        it.lowercase(Locale.US) in setOf("done", "active", "crit", "milestone")
+                    }
+                    milestones += TimelineMilestone(
+                        period = period,
+                        title = taskName,
+                        details = tags.map { it.replaceFirstChar { c -> c.uppercase() } }
+                    )
+                }
+            }
+        }
+    }
+    return if (milestones.isNotEmpty()) title to milestones else null
+}
+
+/**
+ * Pure-Kotlin recursive-descent JSON parser (zero Android org.json dependency so it runs identically
+ * on Android devices AND pure JVM unit tests). Handles objects, arrays, strings with escapes,
+ * numbers, booleans, nulls, and strips `//` single-line comments for JSONC.
+ */
+internal fun parseJsonTree(source: String): JsonTreeNode? {
+    val cleaned = source.lines().joinToString("\n") { line ->
+        val trimmed = line.trimStart()
+        if (trimmed.startsWith("//")) "" else line
+    }.trim()
+    if (cleaned.isEmpty()) return null
+
+    var pos = 0
+    val len = cleaned.length
+
+    fun skipWs() {
+        while (pos < len && cleaned[pos].isWhitespace()) pos++
+    }
+
+    fun parseString(): String? {
+        if (pos >= len || cleaned[pos] != '"') return null
+        pos++
+        val sb = StringBuilder()
+        while (pos < len) {
+            val ch = cleaned[pos++]
+            when (ch) {
+                '"' -> return sb.toString()
+                '\\' -> {
+                    if (pos >= len) return null
+                    when (val esc = cleaned[pos++]) {
+                        '"', '\\', '/' -> sb.append(esc)
+                        'b' -> sb.append('\b')
+                        'f' -> sb.append('\u000C')
+                        'n' -> sb.append('\n')
+                        'r' -> sb.append('\r')
+                        't' -> sb.append('\t')
+                        'u' -> {
+                            if (pos + 4 > len) return null
+                            val hex = cleaned.substring(pos, pos + 4).toIntOrNull(16) ?: return null
+                            sb.append(hex.toChar())
+                            pos += 4
+                        }
+                        else -> sb.append(esc)
+                    }
+                }
+                else -> sb.append(ch)
+            }
+        }
+        return null
+    }
+
+    fun parseValue(depth: Int): JsonTreeNode? {
+        if (depth > 24) return null
+        skipWs()
+        if (pos >= len) return null
+        return when (cleaned[pos]) {
+            '{' -> {
+                pos++
+                val entries = ArrayList<Pair<String, JsonTreeNode>>()
+                skipWs()
+                if (pos < len && cleaned[pos] == '}') {
+                    pos++
+                    return JsonTreeNode.ObjectNode(entries)
+                }
+                while (pos < len) {
+                    skipWs()
+                    val key = parseString() ?: return null
+                    skipWs()
+                    if (pos >= len || cleaned[pos] != ':') return null
+                    pos++
+                    val value = parseValue(depth + 1) ?: return null
+                    entries += key to value
+                    skipWs()
+                    if (pos < len && cleaned[pos] == ',') {
+                        pos++
+                        skipWs()
+                        // tolerate trailing comma
+                        if (pos < len && cleaned[pos] == '}') {
+                            pos++
+                            return JsonTreeNode.ObjectNode(entries)
+                        }
+                    } else if (pos < len && cleaned[pos] == '}') {
+                        pos++
+                        return JsonTreeNode.ObjectNode(entries)
+                    } else {
+                        return null
+                    }
+                }
+                null
+            }
+            '[' -> {
+                pos++
+                val items = ArrayList<JsonTreeNode>()
+                skipWs()
+                if (pos < len && cleaned[pos] == ']') {
+                    pos++
+                    return JsonTreeNode.ArrayNode(items)
+                }
+                while (pos < len) {
+                    val value = parseValue(depth + 1) ?: return null
+                    items += value
+                    skipWs()
+                    if (pos < len && cleaned[pos] == ',') {
+                        pos++
+                        skipWs()
+                        if (pos < len && cleaned[pos] == ']') {
+                            pos++
+                            return JsonTreeNode.ArrayNode(items)
+                        }
+                    } else if (pos < len && cleaned[pos] == ']') {
+                        pos++
+                        return JsonTreeNode.ArrayNode(items)
+                    } else {
+                        return null
+                    }
+                }
+                null
+            }
+            '"' -> {
+                val str = parseString() ?: return null
+                JsonTreeNode.PrimitiveNode("\"$str\"", JsonPrimitiveKind.STRING)
+            }
+            't' -> {
+                if (cleaned.startsWith("true", pos)) {
+                    pos += 4
+                    JsonTreeNode.PrimitiveNode("true", JsonPrimitiveKind.BOOLEAN)
+                } else null
+            }
+            'f' -> {
+                if (cleaned.startsWith("false", pos)) {
+                    pos += 5
+                    JsonTreeNode.PrimitiveNode("false", JsonPrimitiveKind.BOOLEAN)
+                } else null
+            }
+            'n' -> {
+                if (cleaned.startsWith("null", pos)) {
+                    pos += 4
+                    JsonTreeNode.PrimitiveNode("null", JsonPrimitiveKind.NULL)
+                } else null
+            }
+            '-', in '0'..'9' -> {
+                val start = pos
+                if (cleaned[pos] == '-') pos++
+                while (pos < len && cleaned[pos] in '0'..'9') pos++
+                if (pos < len && cleaned[pos] == '.') {
+                    pos++
+                    while (pos < len && cleaned[pos] in '0'..'9') pos++
+                }
+                if (pos < len && (cleaned[pos] == 'e' || cleaned[pos] == 'E')) {
+                    pos++
+                    if (pos < len && (cleaned[pos] == '+' || cleaned[pos] == '-')) pos++
+                    while (pos < len && cleaned[pos] in '0'..'9') pos++
+                }
+                val numStr = cleaned.substring(start, pos)
+                if (numStr.toDoubleOrNull() == null) null
+                else JsonTreeNode.PrimitiveNode(numStr, JsonPrimitiveKind.NUMBER)
+            }
+            else -> null
+        }
+    }
+
+    val root = parseValue(0) ?: return null
+    skipWs()
+    return if (pos == len) root else null
 }
 
 internal fun parseJsonChart(source: String, defaultKind: ChartKind = ChartKind.BAR): ParsedChart? {
@@ -1121,6 +1510,8 @@ internal fun parseJsonChart(source: String, defaultKind: ChartKind = ChartKind.B
     val typeStr = typeMatch?.groupValues?.getOrNull(1)?.lowercase(Locale.US).orEmpty()
     val kind = when {
         "pie" in typeStr || "donut" in typeStr -> ChartKind.PIE
+        "area" in typeStr -> ChartKind.AREA
+        "line" in typeStr || "sparkline" in typeStr || "trend" in typeStr -> ChartKind.LINE
         "bar" in typeStr || "column" in typeStr -> ChartKind.BAR
         else -> defaultKind
     }
@@ -1441,6 +1832,8 @@ private fun extractLinksFromDocument(
                 is MarkdownBlock.DiffBlock,
                 is MarkdownBlock.DiagramBlock,
                 is MarkdownBlock.ChartBlock,
+                is MarkdownBlock.TimelineBlock,
+                is MarkdownBlock.JsonTreeBlock,
                 is MarkdownBlock.MathBlock,
                 MarkdownBlock.Divider -> Unit
             }

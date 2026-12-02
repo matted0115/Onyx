@@ -3,6 +3,7 @@ package com.example.ui.components
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
@@ -91,6 +92,7 @@ import com.example.data.model.ModelTask
 import com.example.data.model.ThinkingLevelOption
 import com.example.data.preferences.ApiKeysConfig
 import com.example.ui.markdown.MarkdownBlock
+import com.example.ui.markdown.MarkdownDocumentCache
 import com.example.ui.markdown.MarkdownFootnote
 import com.example.ui.markdown.MarkdownLink
 import com.example.ui.markdown.OnyxMarkdownContent
@@ -114,6 +116,7 @@ fun UserMessageItem(
     message: ChatMessageEntity,
     onOpenImage: (String) -> Unit,
     onLongPress: (ChatMessageEntity) -> Unit,
+    isSearchHighlighted: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val onyxColors = LocalOnyxColors.current
@@ -187,7 +190,14 @@ fun UserMessageItem(
             Surface(
                 shape = bubbleShape,
                 color = Color.Transparent,
-                border = BorderStroke(1.dp, onyxColors.hairlineStrong.copy(alpha = 0.55f)),
+                border = BorderStroke(
+                    width = if (isSearchHighlighted) 1.5.dp else 1.dp,
+                    color = if (isSearchHighlighted) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        onyxColors.hairlineStrong.copy(alpha = 0.55f)
+                    }
+                ),
                 modifier = Modifier
                     .widthIn(max = 316.dp)
                     .clip(bubbleShape)
@@ -239,6 +249,7 @@ fun AssistantMessageItem(
     onTapFootnote: (MarkdownFootnote) -> Unit = {},
     onTapAbbreviation: (term: String, definition: String) -> Unit = { _, _ -> },
     onSelectText: (String) -> Unit = {},
+    isSearchHighlighted: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val onyxColors = LocalOnyxColors.current
@@ -280,22 +291,27 @@ fun AssistantMessageItem(
     }
     val providerAccent = onyxColors.providerAccent(effectiveProvider)
 
-    // Seamless live Markdown state: retains last parsed document while parsing large updates
-    // on Dispatchers.Default so formatted headings/bold/lists/links/code appear immediately
-    // from token #1 with ZERO raw-text flashes or 1,200-char fallbacks!
+    // 120fps cached Markdown state: completed messages hit MarkdownDocumentCache in 0ms;
+    // active streams parse incrementally without ever flashing raw unformatted text!
     var parsedDoc by remember(message.id) {
         mutableStateOf(
-            if (effectiveAnswer.isNotBlank() && effectiveAnswer.length <= SYNC_PARSE_LIMIT) {
-                parseMarkdownDocument(effectiveAnswer)
-            } else {
-                ParsedMarkdownDocument(emptyList())
+            when {
+                effectiveAnswer.isBlank() -> ParsedMarkdownDocument(emptyList())
+                !isGenerating -> MarkdownDocumentCache.getOrParse(effectiveAnswer)
+                effectiveAnswer.length <= SYNC_PARSE_LIMIT -> parseMarkdownDocument(effectiveAnswer)
+                else -> ParsedMarkdownDocument(emptyList())
             }
         )
     }
 
-    LaunchedEffect(message.id, effectiveAnswer) {
+    LaunchedEffect(message.id, effectiveAnswer, isGenerating) {
         if (effectiveAnswer.isBlank()) {
             parsedDoc = ParsedMarkdownDocument(emptyList())
+        } else if (!isGenerating) {
+            val cached = withContext(Dispatchers.Default) {
+                MarkdownDocumentCache.getOrParse(effectiveAnswer)
+            }
+            parsedDoc = cached
         } else if (effectiveAnswer.length <= SYNC_PARSE_LIMIT) {
             parsedDoc = parseMarkdownDocument(effectiveAnswer)
         } else {
@@ -317,10 +333,21 @@ fun AssistantMessageItem(
         }
     }
 
+    val highlightModifier = if (isSearchHighlighted) {
+        Modifier
+            .padding(horizontal = 8.dp, vertical = 4.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.08f))
+            .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
+            .padding(horizontal = 10.dp, vertical = 8.dp)
+    } else {
+        Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+    }
+
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .then(highlightModifier)
     ) {
         // Editorial 1-line model provenance bar with provider accent & word/latency metrics
         val responseWords = remember(effectiveAnswer.length, isGenerating) {

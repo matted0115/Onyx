@@ -7,6 +7,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import com.example.ai.GenerationCoordinator
 import com.example.ui.ChatViewModel
 import com.example.ui.OnyxApp
 import com.example.ui.theme.OnyxTheme
@@ -28,5 +29,15 @@ class MainActivity : ComponentActivity() {
                 OnyxApp(viewModel = chatViewModel)
             }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        GenerationCoordinator.getInstance(applicationContext).setAppInForeground(true)
+    }
+
+    override fun onStop() {
+        GenerationCoordinator.getInstance(applicationContext).setAppInForeground(false)
+        super.onStop()
     }
 }

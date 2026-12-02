@@ -856,6 +856,58 @@ enum class MessageStatus {
 }
 
 @Immutable
+data class PersonaPreset(
+    val id: String,
+    val name: String,
+    val tagline: String,
+    val prompt: String
+)
+
+object PersonaCatalog {
+    val presets: List<PersonaPreset> = listOf(
+        PersonaPreset(
+            id = "default",
+            name = "Balanced",
+            tagline = "Clean, natural default assistant",
+            prompt = ""
+        ),
+        PersonaPreset(
+            id = "engineer",
+            name = "Principal Engineer",
+            tagline = "Production-grade code, diffs & architecture",
+            prompt = "You are a principal software engineer. Give concise, production-ready code with clear edge-case handling, clean structure, and concrete trade-offs. Avoid fluff."
+        ),
+        PersonaPreset(
+            id = "concise",
+            name = "Ultra-Concise",
+            tagline = "Direct answers, zero filler",
+            prompt = "Answer directly in the fewest words needed without sacrificing accuracy. Use crisp bullet lists or tables when comparing items."
+        ),
+        PersonaPreset(
+            id = "researcher",
+            name = "Deep Analyst",
+            tagline = "Structured reasoning, citations & tables",
+            prompt = "Analyze thoroughly with structured headings, clear assumptions, comparative tables, and concrete examples. Distinguish verified facts from estimates."
+        ),
+        PersonaPreset(
+            id = "writer",
+            name = "Editorial Writer",
+            tagline = "Sharp prose, vivid rhythm & clarity",
+            prompt = "Write with magazine-grade clarity, crisp rhythm, and zero cliches. Preserve the user's intent while elevating flow and precision."
+        ),
+        PersonaPreset(
+            id = "tutor",
+            name = "Interactive Tutor",
+            tagline = "Step-by-step mental models & examples",
+            prompt = "Teach clearly from first principles using intuitive analogies, worked examples, and quick check-in questions."
+        )
+    )
+
+    fun findById(id: String): PersonaPreset =
+        presets.firstOrNull { it.id == id } ?: presets.first()
+}
+
+@Immutable
 data class ChatSettings(
     val model: AiModelOption = AiModelOption.GEMINI_3_8_FLASH,
     val thinkingLevel: ThinkingLevelOption = ThinkingLevelOption.MEDIUM,
@@ -864,7 +916,11 @@ data class ChatSettings(
     val ttsVoiceId: String = "", // Empty = Model Default (nothing pre-selected)
     val translationTargetLang: String = "", // Empty = Auto
     val customCloudflareModels: List<CustomCloudflareModel> = emptyList(),
-    val activeCustomCloudflareModelId: String = ""
+    val activeCustomCloudflareModelId: String = "",
+    val systemPrompt: String = "",
+    val activePersonaId: String = "default",
+    val temperature: Float? = null, // null = Model Default, otherwise 0.0f..1.5f
+    val backgroundContinuationEnabled: Boolean = true
 ) {
     val activeCustomCloudflareModel: CustomCloudflareModel?
         get() = activeCustomCloudflareModelId.takeIf { it.isNotBlank() }?.let { id ->
@@ -916,6 +972,24 @@ data class ChatSettings(
 
     val hasCustomTtsSelection: Boolean
         get() = ttsVoiceId.isNotBlank() || (ttsLanguageMode == TtsLanguageMode.MANUAL && ttsLanguageCode.isNotBlank())
+
+    val effectiveSystemPrompt: String
+        get() = systemPrompt.trim().ifBlank { PersonaCatalog.findById(activePersonaId).prompt }
+
+    val hasCustomSystemControls: Boolean
+        get() = effectiveSystemPrompt.isNotEmpty() || temperature != null
+
+    val activePersonaName: String
+        get() {
+            val preset = PersonaCatalog.findById(activePersonaId)
+            val trimmed = systemPrompt.trim()
+            return when {
+                trimmed.isEmpty() -> preset.name
+                activePersonaId == "custom" || (preset.prompt.isNotEmpty() && trimmed != preset.prompt) -> "Custom Prompt"
+                activePersonaId == "default" && trimmed.isNotEmpty() -> "Custom Prompt"
+                else -> preset.name
+            }
+        }
 
     /**
      * Only display the Video category tab when at least one Video model exists

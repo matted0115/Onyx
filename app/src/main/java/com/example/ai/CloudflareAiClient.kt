@@ -69,6 +69,7 @@ object CloudflareAiClient {
         apiToken: String,
         modelId: String,
         messages: List<OpenAiChatMessage>,
+        temperature: Float? = null,
         onDelta: (thoughtChunk: String, answerChunk: String) -> Unit
     ) = withContext(Dispatchers.IO) {
         val (cleanAcc, cleanTok) = requireCredentials(accountId, apiToken)
@@ -91,7 +92,7 @@ object CloudflareAiClient {
         }
 
         try {
-            executeOpenAiCompatChat(cleanAcc, cleanTok, modelId, messages, routedDelta)
+            executeOpenAiCompatChat(cleanAcc, cleanTok, modelId, messages, temperature, routedDelta)
         } catch (e: ProviderHttpException) {
             if (!emittedAny && (e.code == 400 || e.code == 404 || e.code == 422)) {
                 executeDirectRunChat(cleanAcc, cleanTok, modelId, messages, routedDelta)
@@ -108,6 +109,7 @@ object CloudflareAiClient {
         apiToken: String,
         modelId: String,
         messages: List<OpenAiChatMessage>,
+        temperature: Float?,
         onDelta: (String, String) -> Unit
     ) {
         val msgArray = buildMessagesJson(messages)
@@ -115,6 +117,9 @@ object CloudflareAiClient {
             put("model", modelId)
             put("messages", msgArray)
             put("stream", true)
+            if (temperature != null) {
+                put("temperature", temperature.toDouble())
+            }
         }
 
         val request = Request.Builder()

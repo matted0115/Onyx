@@ -284,7 +284,7 @@ jobs:
       - name: Collect Versioned APKs
         run: |
           mkdir -p dist-apks
-          VERSION_TAG="v10.0.${GITHUB_RUN_NUMBER}"
+          VERSION_TAG="v11.0.${GITHUB_RUN_NUMBER}"
           echo "VERSION_TAG=${VERSION_TAG}" >> "$GITHUB_ENV"
 
           if [ -f app/build/outputs/apk/debug/app-debug.apk ]; then
@@ -300,7 +300,7 @@ jobs:
       - name: Upload APK Artifacts
         uses: actions/upload-artifact@v6
         with:
-          name: Onyx-APK-v10.0.${{ github.run_number }}
+          name: Onyx-APK-v11.0.${{ github.run_number }}
           path: dist-apks/*.apk
           retention-days: 30
 
@@ -311,10 +311,10 @@ jobs:
           RELEASE_NOTES="Automated Android 15+ (\`arm64-v8a\`) build for commit \`${GITHUB_SHA::7}\`.
 
           - **Version:** \`${VERSION_TAG}\`
-          - **Multi-Engine Native Markdown & Visual Renderers:** Added native Jetpack Compose & Canvas engines for Mermaid flowcharts & sequence diagrams, interactive Donut Pie & Horizontal Bar charts (\`mermaid pie\`, \`xychart-beta\`, \`chart\` JSON), Unified Diff cards (\`diff\`), collapsible \`<details><summary>\` accordions, and safe remote image cards.
-          - **Complete Markdown Edge-Case Support:** Fixed mixed nested lists (2-space/4-space indent stack, bullets/ordered/tasks with vertical hierarchy rails & completion pill), complex tables (borderless, escaped \`\\|\`, backtick pipes, \`<br>\`, uniform column widths, Copy Markdown & Copy CSV), multi-backtick inline code, tilde/4-backtick/indented code blocks, language-aware syntax highlighting, definition lists, tappable abbreviations & footnotes, 160+ \`:emoji:\` shortcodes, HTML entities, and inline hex color swatches.
-          - **Single-Word Copy Everywhere:** Direct in-place native \`SelectionContainer\` across responses, thoughts, and the full-screen Code Viewer (excluding line numbers), PLUS an upgraded 1-tap **Select Words** picker with **Tap Words** and **Drag Select** modes right on the response bar.
-          - **Advanced Obsidian UI & Bug Fixes:** Provider-tinted provenance badges with word/latency metrics, top-bar accent hairline, drawer chat count & preview lines, and guarded Regenerate / Edit-Resend media & key checks.
+          - **Battery-Smart Adaptive Foreground/Background Engine:** Zero foreground service overhead while active; seamlessly promotes active replies to a \`dataSync\` foreground service (with an inline Stop action & completion alert) only when you leave the app; throttles background UI updates by 8x and immediately evicts idle HTTP sockets when sleeping.
+          - **New Native Visual Engines (Zero WebView):** Interactive collapsible **JSON Tree Inspector** (\`json\`/\`jsonc\` with Tree/Raw toggle & 1-tap value copy), smooth Canvas **Line & Area Sparkline Charts** (\`xychart-beta\` & \`chart\` JSON with Min/Avg/Max strip), **Mermaid Timeline & Gantt Roadmaps**, and expanded **LaTeX Math** (matrices, calculus, sets).
+          - **Advanced Chat Controls, In-Chat Search & Markdown Export:** 6 built-in Personas + custom System Instructions + Temperature slider wired into Gemini, Sarvam, Cloudflare, and Custom endpoints; instant **In-Chat Search** with match jumping & highlight; and 1-tap full conversation export to \`Downloads/Onyx/*.md\` or Share Sheet.
+          - **120fps Scroll Engine & Bug Fixes:** Added process-wide \`MarkdownDocumentCache\` LRU for zero-jank scrolling, fixed \`<think>\` tag splitting on Custom OpenAI-compatible endpoints, and refined responsive top-bar & composer controls.
           - **Bring Your Own Keys (BYOK) & In-Place Updates:** Encrypted on-device with Android Keystore and signed with the persistent keystore for \`com.aistudio.onyxchat.vkmrqp\`."
 
           if gh release view "$VERSION_TAG" >/dev/null 2>&1; then

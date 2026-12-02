@@ -48,6 +48,8 @@ object GeminiRestClient {
         modelId: String,
         turns: List<GeminiTurn>,
         thinkingLevel: ThinkingLevelOption?,
+        systemPrompt: String = "",
+        temperature: Float? = null,
         onDelta: (thoughtChunk: String, answerChunk: String) -> Unit
     ) = withContext(Dispatchers.IO) {
         val cleanKey = requireGeminiKey(apiKey)
@@ -64,20 +66,26 @@ object GeminiRestClient {
                 modelId = modelId,
                 turns = turns,
                 thinkingLevel = thinkingLevel?.apiValue,
+                systemPrompt = systemPrompt.trim(),
+                temperature = temperature,
                 onDelta = trackingDelta
             )
         } catch (e: ProviderHttpException) {
-            val isThinkingRejected = !emittedAny && e.code == 400 && (
+            val isConfigRejected = !emittedAny && e.code == 400 && (
                 e.message.orEmpty().contains("thinking", ignoreCase = true) ||
+                    e.message.orEmpty().contains("temperature", ignoreCase = true) ||
+                    e.message.orEmpty().contains("system", ignoreCase = true) ||
                     e.message.orEmpty().contains("INVALID_ARGUMENT", ignoreCase = true) ||
                     e.message.orEmpty().contains("not supported", ignoreCase = true)
                 )
-            if (isThinkingRejected && thinkingLevel != null) {
+            if (isConfigRejected && (thinkingLevel != null || temperature != null || systemPrompt.isNotBlank())) {
                 executeStreamRequest(
                     apiKey = cleanKey,
                     modelId = modelId,
                     turns = turns,
                     thinkingLevel = null,
+                    systemPrompt = "",
+                    temperature = null,
                     onDelta = trackingDelta
                 )
             } else {
@@ -206,16 +214,34 @@ object GeminiRestClient {
         modelId: String,
         turns: List<GeminiTurn>,
         thinkingLevel: String?,
+        systemPrompt: String,
+        temperature: Float?,
         onDelta: (thoughtChunk: String, answerChunk: String) -> Unit
     ) {
         val payload = JSONObject().apply {
             put("contents", buildContentsJson(turns))
+            if (systemPrompt.isNotBlank()) {
+                put(
+                    "systemInstruction",
+                    JSONObject().put(
+                        "parts",
+                        JSONArray().put(JSONObject().put("text", systemPrompt))
+                    )
+                )
+            }
+            val genConfig = JSONObject()
             if (thinkingLevel != null) {
                 val thinkingObj = JSONObject().apply {
                     put("includeThoughts", true)
                     put("thinkingLevel", thinkingLevel)
                 }
-                put("generationConfig", JSONObject().apply { put("thinkingConfig", thinkingObj) })
+                genConfig.put("thinkingConfig", thinkingObj)
+            }
+            if (temperature != null) {
+                genConfig.put("temperature", temperature.toDouble())
+            }
+            if (genConfig.length() > 0) {
+                put("generationConfig", genConfig)
             }
         }
 

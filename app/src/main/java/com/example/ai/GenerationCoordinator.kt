@@ -34,12 +34,14 @@ import kotlinx.coroutines.withTimeout
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
 private const val TAG = "GenerationCoordinator"
 private const val TIMEOUT_STANDARD_MS = 90_000L
 private const val TIMEOUT_DEEP_MS = 180_000L
 private const val TIMEOUT_MEDIA_MS = 240_000L
-private const val UI_EMIT_INTERVAL_MS = 100L
+private const val UI_EMIT_FOREGROUND_MS = 75L
+private const val UI_EMIT_BACKGROUND_MS = 600L
 private const val DB_FLUSH_INTERVAL_MS = 3_500L
 private const val MAX_CONTEXT_MESSAGES = 40
 
@@ -55,12 +57,55 @@ class GenerationCoordinator private constructor(private val appContext: Context)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val activeJobs = ConcurrentHashMap<String, Job>()
+    private val activeModelLabels = ConcurrentHashMap<String, String>()
+    private val activeBackgroundAllowed = ConcurrentHashMap<String, Boolean>()
+    private val isAppInForeground = AtomicBoolean(true)
 
     private val _liveStreams = MutableStateFlow<Map<String, LiveStreamState>>(emptyMap())
     val liveStreams: StateFlow<Map<String, LiveStreamState>> = _liveStreams.asStateFlow()
 
     private val _activeThreadIds = MutableStateFlow<Set<String>>(emptySet())
     val activeThreadIds: StateFlow<Set<String>> = _activeThreadIds.asStateFlow()
+
+    /**
+     * Battery-smart foreground/background transition hook invoked by MainActivity lifecycle.
+     * - Foreground: zero foreground service overhead, clears any background completion alert.
+     * - Background with active generation (if enabled): promotes dynamically to dataSync FGS so OS
+     *   keeps the stream alive cleanly with a Stop button in the notification.
+     * - Background with NO active generation: evicts idle HTTP sockets so radios sleep immediately.
+     */
+    fun setAppInForeground(inForeground: Boolean) {
+        isAppInForeground.set(inForeground)
+        if (inForeground) {
+            GenerationForegroundService.stop(appContext)
+            GenerationForegroundService.clearCompletionNotification(appContext)
+        } else {
+            val hasBackgroundableJob = activeJobs.keys.any { activeBackgroundAllowed[it] == true }
+            if (activeJobs.isNotEmpty() && hasBackgroundableJob) {
+                val label = activeModelLabels.values.firstOrNull().orEmpty().ifBlank { "Onyx" }
+                val count = activeJobs.size
+                val status = if (count > 1) {
+                    "Finishing $count responses in background…"
+                } else {
+                    "Finishing response with $label…"
+                }
+                GenerationForegroundService.startOrUpdate(appContext, status)
+            } else if (activeJobs.isEmpty()) {
+                GenerationForegroundService.stop(appContext)
+                OnyxHttpClient.evictIdleConnections()
+            }
+        }
+    }
+
+    fun cancelAllGenerations() {
+        activeJobs.keys.toList().forEach { threadId ->
+            cancelGeneration(threadId)
+        }
+        GenerationForegroundService.stop(appContext)
+        if (!isAppInForeground.get()) {
+            OnyxHttpClient.evictIdleConnections()
+        }
+    }
 
     init {
         scope.launch {
@@ -148,7 +193,7 @@ class GenerationCoordinator private constructor(private val appContext: Context)
             executeGeneration(threadId, assistantMsgId, settings)
         }
 
-        registerJob(threadId, job, settings.effectiveShortName)
+        registerJob(threadId, job, settings.effectiveShortName, settings.backgroundContinuationEnabled)
     }
 
     /**
@@ -202,7 +247,7 @@ class GenerationCoordinator private constructor(private val appContext: Context)
             executeGeneration(threadId, assistantMsgId, settings)
         }
 
-        registerJob(threadId, job, settings.effectiveShortName)
+        registerJob(threadId, job, settings.effectiveShortName, settings.backgroundContinuationEnabled)
     }
 
     /**
@@ -339,11 +384,13 @@ class GenerationCoordinator private constructor(private val appContext: Context)
             executeGeneration(threadId, targetAssistantMessageId, settings)
         }
 
-        registerJob(threadId, job, settings.effectiveShortName)
+        registerJob(threadId, job, settings.effectiveShortName, settings.backgroundContinuationEnabled)
     }
 
     fun cancelGeneration(threadId: String) {
         activeJobs.remove(threadId)?.cancel()
+        activeModelLabels.remove(threadId)
+        activeBackgroundAllowed.remove(threadId)
         _activeThreadIds.update { it - threadId }
         val stream = _liveStreams.value[threadId]
         _liveStreams.update { it - threadId }
@@ -380,12 +427,21 @@ class GenerationCoordinator private constructor(private val appContext: Context)
         chatDao.deleteThread(threadId)
     }
 
-    private fun registerJob(threadId: String, job: Job, modelLabel: String) {
+    private fun registerJob(
+        threadId: String,
+        job: Job,
+        modelLabel: String,
+        allowBackgroundContinuation: Boolean
+    ) {
         activeJobs[threadId] = job
+        activeModelLabels[threadId] = modelLabel
+        activeBackgroundAllowed[threadId] = allowBackgroundContinuation
         _activeThreadIds.update { it + threadId }
 
         job.invokeOnCompletion {
             if (activeJobs.remove(threadId, job)) {
+                activeModelLabels.remove(threadId)
+                activeBackgroundAllowed.remove(threadId)
                 _activeThreadIds.update { it - threadId }
                 _liveStreams.update { it - threadId }
                 syncBackgroundService(statusLabel = null)
@@ -396,7 +452,10 @@ class GenerationCoordinator private constructor(private val appContext: Context)
     private fun syncBackgroundService(statusLabel: String?) {
         if (activeJobs.isEmpty()) {
             GenerationForegroundService.stop(appContext)
-        } else if (statusLabel != null) {
+            if (!isAppInForeground.get()) {
+                OnyxHttpClient.evictIdleConnections()
+            }
+        } else if (!isAppInForeground.get() && statusLabel != null && activeBackgroundAllowed.values.any { it }) {
             GenerationForegroundService.startOrUpdate(appContext, statusLabel)
         }
     }
@@ -423,8 +482,8 @@ class GenerationCoordinator private constructor(private val appContext: Context)
             }
         }
 
-        // Strict throttle on BOTH thought chunks and answer chunks so live Markdown renders
-        // smoothly at ~10Hz without ever flooding Compose or causing layout bounce.
+        // Battery-adaptive streaming throttle: ~13Hz (75ms) when foregrounded for crisp visual cadence,
+        // dropping to ~1.6Hz (600ms) when backgrounded to cut CPU/GC churn by 8x while screen is off.
         val onDelta: (String, String) -> Unit = { thoughtChunk, answerChunk ->
             if (thoughtChunk.isNotEmpty() || answerChunk.isNotEmpty()) {
                 val firstToken = thoughtBuilder.isEmpty() && answerBuilder.isEmpty()
@@ -433,7 +492,8 @@ class GenerationCoordinator private constructor(private val appContext: Context)
                 if (answerChunk.isNotEmpty()) answerBuilder.append(answerChunk)
 
                 val now = System.currentTimeMillis()
-                if (firstToken || firstAnswerToken || now - lastUiEmitAt >= UI_EMIT_INTERVAL_MS) {
+                val emitInterval = if (isAppInForeground.get()) UI_EMIT_FOREGROUND_MS else UI_EMIT_BACKGROUND_MS
+                if (firstToken || firstAnswerToken || now - lastUiEmitAt >= emitInterval) {
                     lastUiEmitAt = now
                     val tht = thoughtBuilder.toString()
                     val ans = answerBuilder.toString()
@@ -502,22 +562,27 @@ class GenerationCoordinator private constructor(private val appContext: Context)
                 else -> Unit
             }
 
-            syncBackgroundService("Generating with ${settings.effectiveShortName}…")
+            if (!isAppInForeground.get() && settings.backgroundContinuationEnabled) {
+                syncBackgroundService("Finishing response with ${settings.effectiveShortName}…")
+            }
 
             var generatedAttachment: AttachmentItem? = null
+            val effectiveSystemPrompt = settings.effectiveSystemPrompt
+            val effectiveTemperature = settings.temperature
 
             withTimeout(timeoutMs) {
                 when (activeTask) {
                     ModelTask.CHAT -> {
                         when (activeProvider) {
                             ModelProvider.SARVAM -> {
-                                val sarvamMessages = buildSarvamMessages(history)
+                                val sarvamMessages = buildSarvamMessages(history, effectiveSystemPrompt)
                                 SarvamClient.streamChat(
                                     apiKey = keys.sarvamApiKey,
                                     modelId = activeModelId,
                                     messages = sarvamMessages,
                                     thinkingLevel = effectiveThinking,
                                     sessionAffinity = threadId,
+                                    temperature = effectiveTemperature,
                                     onDelta = onDelta
                                 )
                             }
@@ -529,28 +594,32 @@ class GenerationCoordinator private constructor(private val appContext: Context)
                                     modelId = activeModelId,
                                     turns = geminiTurns,
                                     thinkingLevel = if (settings.effectiveSupportsThinking) effectiveThinking else null,
+                                    systemPrompt = effectiveSystemPrompt,
+                                    temperature = effectiveTemperature,
                                     onDelta = onDelta
                                 )
                             }
 
                             ModelProvider.CLOUDFLARE -> {
-                                val cfMessages = buildOpenAiMessages(history)
+                                val cfMessages = buildOpenAiMessages(history, effectiveSystemPrompt)
                                 CloudflareAiClient.streamChat(
                                     accountId = keys.cloudflareAccountId,
                                     apiToken = keys.cloudflareApiToken,
                                     modelId = activeModelId,
                                     messages = cfMessages,
+                                    temperature = effectiveTemperature,
                                     onDelta = onDelta
                                 )
                             }
 
                             ModelProvider.CUSTOM -> {
-                                val openAiMessages = buildOpenAiMessages(history)
+                                val openAiMessages = buildOpenAiMessages(history, effectiveSystemPrompt)
                                 OpenAiCompatClient.streamChat(
                                     baseUrl = keys.customBaseUrl,
                                     apiKey = keys.customApiKey,
                                     modelId = keys.customModelId,
                                     messages = openAiMessages,
+                                    temperature = effectiveTemperature,
                                     onDelta = onDelta
                                 )
                             }
@@ -737,6 +806,13 @@ class GenerationCoordinator private constructor(private val appContext: Context)
                     durationMs = elapsed
                 )
                 chatDao.updateThreadGenerationState(threadId, false, System.currentTimeMillis(), preview)
+                if (!isAppInForeground.get()) {
+                    GenerationForegroundService.postCompletionNotification(
+                        context = appContext,
+                        title = "${settings.effectiveShortName} response ready",
+                        preview = preview
+                    )
+                }
             } else {
                 markError(threadId, assistantMessageId, "Model returned an empty response.", startedAt, answerBuilder, thoughtBuilder)
             }
@@ -761,10 +837,17 @@ class GenerationCoordinator private constructor(private val appContext: Context)
         return null
     }
 
-    private suspend fun buildSarvamMessages(history: List<ChatMessageEntity>): List<SarvamChatMessage> {
+    private suspend fun buildSarvamMessages(
+        history: List<ChatMessageEntity>,
+        systemPrompt: String = ""
+    ): List<SarvamChatMessage> {
         val windowed = if (history.size > MAX_CONTEXT_MESSAGES) history.takeLast(MAX_CONTEXT_MESSAGES) else history
         val lastUserIdx = windowed.indexOfLast { it.role == "user" }
-        return windowed.mapIndexed { idx, msg ->
+        val result = ArrayList<SarvamChatMessage>(windowed.size + 1)
+        if (systemPrompt.isNotBlank()) {
+            result += SarvamChatMessage(role = "system", content = systemPrompt.trim())
+        }
+        windowed.forEachIndexed { idx, msg ->
             val role = if (msg.role == "user") "user" else "assistant"
             val parts = mutableListOf<String>()
             val attachments = AttachmentJsonCodec.decode(msg.attachmentsJson)
@@ -778,8 +861,9 @@ class GenerationCoordinator private constructor(private val appContext: Context)
                 }
             }
             if (msg.content.isNotBlank()) parts += msg.content
-            SarvamChatMessage(role = role, content = parts.joinToString("\n\n").ifBlank { "Hello" })
+            result += SarvamChatMessage(role = role, content = parts.joinToString("\n\n").ifBlank { "Hello" })
         }
+        return result
     }
 
     private suspend fun buildGeminiTurns(history: List<ChatMessageEntity>): List<GeminiTurn> {
@@ -838,10 +922,17 @@ class GenerationCoordinator private constructor(private val appContext: Context)
         }
     }
 
-    private suspend fun buildOpenAiMessages(history: List<ChatMessageEntity>): List<OpenAiChatMessage> {
+    private suspend fun buildOpenAiMessages(
+        history: List<ChatMessageEntity>,
+        systemPrompt: String = ""
+    ): List<OpenAiChatMessage> {
         val windowed = if (history.size > MAX_CONTEXT_MESSAGES) history.takeLast(MAX_CONTEXT_MESSAGES) else history
         val lastUserIdx = windowed.indexOfLast { it.role == "user" }
-        return windowed.mapIndexed { idx, msg ->
+        val result = ArrayList<OpenAiChatMessage>(windowed.size + 1)
+        if (systemPrompt.isNotBlank()) {
+            result += OpenAiChatMessage(role = "system", text = systemPrompt.trim())
+        }
+        windowed.forEachIndexed { idx, msg ->
             val role = if (msg.role == "user") "user" else "assistant"
             val includeMedia = idx == lastUserIdx
             val images = mutableListOf<GeminiInlineMedia>()
@@ -874,12 +965,13 @@ class GenerationCoordinator private constructor(private val appContext: Context)
             }
 
             if (msg.content.isNotBlank()) parts += msg.content
-            OpenAiChatMessage(
+            result += OpenAiChatMessage(
                 role = role,
                 text = parts.joinToString("\n\n").ifBlank { if (images.isNotEmpty()) "Analyze this image." else "Hello" },
                 images = images
             )
         }
+        return result
     }
 
     private suspend fun markError(

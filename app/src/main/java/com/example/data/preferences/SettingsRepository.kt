@@ -3,7 +3,9 @@ package com.example.data.preferences
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.model.AiModelOption
@@ -31,6 +33,10 @@ class SettingsRepository(private val context: Context) {
         val TRANSLATION_TARGET_LANG = stringPreferencesKey("translation_target_lang")
         val CUSTOM_CF_MODELS_JSON = stringPreferencesKey("custom_cf_models_json")
         val ACTIVE_CUSTOM_CF_MODEL_ID = stringPreferencesKey("active_custom_cf_model_id")
+        val SYSTEM_PROMPT = stringPreferencesKey("system_prompt")
+        val ACTIVE_PERSONA_ID = stringPreferencesKey("active_persona_id")
+        val TEMPERATURE = floatPreferencesKey("temperature")
+        val BACKGROUND_CONTINUATION = booleanPreferencesKey("background_continuation")
     }
 
     val settingsFlow: Flow<ChatSettings> = context.onyxSettingsStore.data.map { prefs ->
@@ -45,6 +51,7 @@ class SettingsRepository(private val context: Context) {
         val activeCustomId = prefs[Keys.ACTIVE_CUSTOM_CF_MODEL_ID].orEmpty()
             .takeIf { id -> customCfModels.any { it.modelId == id } }
             .orEmpty()
+        val storedTemp = prefs[Keys.TEMPERATURE]?.takeIf { it in 0f..1.5f }
 
         ChatSettings(
             model = model,
@@ -54,7 +61,11 @@ class SettingsRepository(private val context: Context) {
             ttsVoiceId = prefs[Keys.TTS_VOICE_ID].orEmpty(),
             translationTargetLang = prefs[Keys.TRANSLATION_TARGET_LANG].orEmpty(),
             customCloudflareModels = customCfModels,
-            activeCustomCloudflareModelId = activeCustomId
+            activeCustomCloudflareModelId = activeCustomId,
+            systemPrompt = prefs[Keys.SYSTEM_PROMPT].orEmpty(),
+            activePersonaId = prefs[Keys.ACTIVE_PERSONA_ID] ?: "default",
+            temperature = storedTemp,
+            backgroundContinuationEnabled = prefs[Keys.BACKGROUND_CONTINUATION] ?: true
         )
     }
 
@@ -144,6 +155,24 @@ class SettingsRepository(private val context: Context) {
     suspend fun updateTranslationTargetLang(targetLang: String) {
         context.onyxSettingsStore.edit { prefs ->
             prefs[Keys.TRANSLATION_TARGET_LANG] = targetLang.trim()
+        }
+    }
+
+    suspend fun updateSystemControls(
+        personaId: String,
+        systemPrompt: String,
+        temperature: Float?,
+        backgroundContinuationEnabled: Boolean
+    ) {
+        context.onyxSettingsStore.edit { prefs ->
+            prefs[Keys.ACTIVE_PERSONA_ID] = personaId.ifBlank { "default" }
+            prefs[Keys.SYSTEM_PROMPT] = systemPrompt.trim().take(4_000)
+            if (temperature == null) {
+                prefs.remove(Keys.TEMPERATURE)
+            } else {
+                prefs[Keys.TEMPERATURE] = temperature.coerceIn(0f, 1.5f)
+            }
+            prefs[Keys.BACKGROUND_CONTINUATION] = backgroundContinuationEnabled
         }
     }
 }

@@ -8,15 +8,21 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -24,10 +30,16 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.Scaffold
@@ -35,11 +47,13 @@ import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -47,6 +61,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -64,6 +79,7 @@ import com.example.ui.components.AbbreviationDetailSheet
 import com.example.ui.components.ApiKeysSheet
 import com.example.ui.components.AssistantMessageItem
 import com.example.ui.components.ChatComposer
+import com.example.ui.components.ChatControlsSheet
 import com.example.ui.components.CodeViewerOverlay
 import com.example.ui.components.EmptyChatCanvas
 import com.example.ui.components.FootnoteDetailSheet
@@ -82,6 +98,7 @@ import com.example.ui.markdown.MarkdownBlock
 import com.example.ui.markdown.MarkdownFootnote
 import com.example.ui.markdown.MarkdownLink
 import com.example.ui.markdown.openSafeExternalUrl
+import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalOnyxColors
 import kotlinx.coroutines.launch
 import java.io.File
@@ -98,6 +115,9 @@ fun OnyxApp(viewModel: ChatViewModel) {
     var showApiKeysSheet by remember { mutableStateOf(false) }
     var showVoiceConfigSheet by remember { mutableStateOf(false) }
     var showTranslationSheet by remember { mutableStateOf(false) }
+    var showChatControlsSheet by remember { mutableStateOf(false) }
+    var showInChatSearch by remember { mutableStateOf(false) }
+    var inChatSearchQuery by remember { mutableStateOf("") }
     var selectedPromptMessage by remember { mutableStateOf<ChatMessageEntity?>(null) }
     var lightboxPath by remember { mutableStateOf<String?>(null) }
     var activeCodeViewer by remember { mutableStateOf<MarkdownBlock.CodeBlock?>(null) }
@@ -112,6 +132,11 @@ fun OnyxApp(viewModel: ChatViewModel) {
         viewModel.snackbarEvents.collect { message ->
             snackbarHostState.showSnackbar(message)
         }
+    }
+
+    BackHandler(enabled = showInChatSearch) {
+        showInChatSearch = false
+        inChatSearchQuery = ""
     }
 
     BackHandler(enabled = drawerState.isOpen) {
@@ -215,9 +240,24 @@ fun OnyxApp(viewModel: ChatViewModel) {
                 topBar = {
                     OnyxTopBarHost(
                         viewModel = viewModel,
+                        isSearchOpen = showInChatSearch,
                         onOpenDrawer = { scope.launch { drawerState.open() } },
                         onOpenModelPicker = { showModelSheet = true },
-                        onOpenApiKeys = { showApiKeysSheet = true }
+                        onToggleSearch = {
+                            if (showInChatSearch) {
+                                showInChatSearch = false
+                                inChatSearchQuery = ""
+                            } else {
+                                showInChatSearch = true
+                            }
+                        },
+                        onOpenChatControls = { showChatControlsSheet = true },
+                        onOpenApiKeys = { showApiKeysSheet = true },
+                        onNewChat = {
+                            showInChatSearch = false
+                            inChatSearchQuery = ""
+                            viewModel.startNewChat()
+                        }
                     )
                 },
                 bottomBar = {
@@ -225,6 +265,7 @@ fun OnyxApp(viewModel: ChatViewModel) {
                         viewModel = viewModel,
                         onOpenApiKeys = { showApiKeysSheet = true },
                         onOpenModelPicker = { showModelSheet = true },
+                        onOpenChatControls = { showChatControlsSheet = true },
                         onOpenVoiceConfig = { showVoiceConfigSheet = true },
                         onOpenTranslationConfig = { showTranslationSheet = true },
                         onToggleVoiceRecord = handleToggleVoiceRecord,
@@ -246,6 +287,13 @@ fun OnyxApp(viewModel: ChatViewModel) {
             ) { innerPadding ->
                 ChatFeedHost(
                     viewModel = viewModel,
+                    showSearchBar = showInChatSearch,
+                    searchQuery = inChatSearchQuery,
+                    onSearchQueryChange = { inChatSearchQuery = it },
+                    onCloseSearch = {
+                        showInChatSearch = false
+                        inChatSearchQuery = ""
+                    },
                     onLongPressUserMessage = { selectedPromptMessage = it },
                     onLongPressLink = { activeLinkActions = it },
                     onTapFootnote = { activeFootnote = it },
@@ -316,6 +364,21 @@ fun OnyxApp(viewModel: ChatViewModel) {
                 selectedTargetLang = settings.translationTargetLang,
                 onSelect = viewModel::updateTranslationTargetLang,
                 onDismiss = { showTranslationSheet = false }
+            )
+        }
+
+        if (showChatControlsSheet) {
+            val settings by viewModel.settings.collectAsStateWithLifecycle()
+            val messages by viewModel.messages.collectAsStateWithLifecycle()
+            ChatControlsSheet(
+                settings = settings,
+                hasMessages = messages.isNotEmpty(),
+                onApply = viewModel::updateSystemControls,
+                onExportMarkdown = viewModel::exportActiveThreadToMarkdown,
+                onShareTranscript = {
+                    shareText(viewModel.buildActiveThreadTranscript())
+                },
+                onDismiss = { showChatControlsSheet = false }
             )
         }
 
@@ -437,19 +500,28 @@ fun OnyxApp(viewModel: ChatViewModel) {
 @Composable
 private fun OnyxTopBarHost(
     viewModel: ChatViewModel,
+    isSearchOpen: Boolean,
     onOpenDrawer: () -> Unit,
     onOpenModelPicker: () -> Unit,
-    onOpenApiKeys: () -> Unit
+    onToggleSearch: () -> Unit,
+    onOpenChatControls: () -> Unit,
+    onOpenApiKeys: () -> Unit,
+    onNewChat: () -> Unit
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val apiKeys by viewModel.apiKeys.collectAsStateWithLifecycle()
+    val messages by viewModel.messages.collectAsStateWithLifecycle()
     OnyxTopBar(
         settings = settings,
         apiKeys = apiKeys,
+        hasMessages = messages.isNotEmpty(),
+        isSearchOpen = isSearchOpen,
         onOpenDrawer = onOpenDrawer,
         onOpenModelPicker = onOpenModelPicker,
+        onToggleSearch = onToggleSearch,
+        onOpenChatControls = onOpenChatControls,
         onOpenApiKeys = onOpenApiKeys,
-        onNewChat = viewModel::startNewChat
+        onNewChat = onNewChat
     )
 }
 
@@ -487,6 +559,10 @@ private fun ThreadDrawerHost(
 @Composable
 private fun ChatFeedHost(
     viewModel: ChatViewModel,
+    showSearchBar: Boolean,
+    searchQuery: String,
+    onSearchQueryChange: (String) -> Unit,
+    onCloseSearch: () -> Unit,
     onLongPressUserMessage: (ChatMessageEntity) -> Unit,
     onLongPressLink: (MarkdownLink) -> Unit,
     onTapFootnote: (MarkdownFootnote) -> Unit,
@@ -513,9 +589,38 @@ private fun ChatFeedHost(
     val listState = rememberLazyListState()
     val lastMessageId = messages.lastOrNull()?.id
 
+    val matchingIndices = remember(messages, searchQuery, showSearchBar) {
+        val q = searchQuery.trim()
+        if (!showSearchBar || q.isEmpty()) {
+            emptyList()
+        } else {
+            messages.indices.filter { idx ->
+                val m = messages[idx]
+                m.content.contains(q, ignoreCase = true) ||
+                    m.thoughtProcess.contains(q, ignoreCase = true)
+            }
+        }
+    }
+    var activeMatchCursor by remember(searchQuery, activeThreadId) { mutableIntStateOf(0) }
+    val clampedCursor = if (matchingIndices.isEmpty()) 0 else activeMatchCursor.coerceIn(0, matchingIndices.lastIndex)
+    val highlightedMessageId = if (showSearchBar && matchingIndices.isNotEmpty()) {
+        messages.getOrNull(matchingIndices[clampedCursor])?.id
+    } else {
+        null
+    }
+
+    LaunchedEffect(highlightedMessageId) {
+        if (highlightedMessageId != null) {
+            val targetIdx = matchingIndices.getOrNull(clampedCursor)
+            if (targetIdx != null) {
+                listState.animateScrollToItem(targetIdx)
+            }
+        }
+    }
+
     // Scroll ONLY when a brand-new message ID is appended or thread switches — zero mid-stream jumps.
     LaunchedEffect(activeThreadId, lastMessageId) {
-        if (messages.isNotEmpty()) {
+        if (messages.isNotEmpty() && !showSearchBar) {
             listState.animateScrollToItem(messages.lastIndex)
         }
     }
@@ -528,116 +633,257 @@ private fun ChatFeedHost(
         }
     }
 
-    Box(
+    Column(
         modifier = modifier,
-        contentAlignment = Alignment.TopCenter
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        if (messages.isEmpty()) {
-            EmptyChatCanvas(
-                settings = settings,
-                apiKeys = apiKeys,
-                onSelectPrompt = { prompt ->
-                    if (!apiKeys.isConfigured(settings.effectiveProvider)) {
-                        viewModel.notify("Add your ${settings.effectiveProvider.label} API key first")
-                        onOpenApiKeys()
-                    } else if (settings.effectiveTask.requiredAttachmentType != null) {
-                        viewModel.loadPromptIntoComposer(prompt)
-                        val mediaLabel = if (settings.effectiveTask.requiredAttachmentType == AttachmentType.AUDIO) {
-                            "Record or attach an audio file, then tap Send"
-                        } else {
-                            "Tap Add photo below, then send your prompt"
-                        }
-                        viewModel.notify(mediaLabel)
-                    } else {
-                        viewModel.sendMessage(prompt)
+        AnimatedVisibility(
+            visible = showSearchBar && messages.isNotEmpty(),
+            enter = fadeIn() + expandVertically(),
+            exit = fadeOut() + shrinkVertically()
+        ) {
+            InChatSearchBar(
+                query = searchQuery,
+                matchCount = matchingIndices.size,
+                activeIndex = clampedCursor,
+                onQueryChange = {
+                    onSearchQueryChange(it)
+                    activeMatchCursor = 0
+                },
+                onPrev = {
+                    if (matchingIndices.isNotEmpty()) {
+                        activeMatchCursor = if (clampedCursor <= 0) matchingIndices.lastIndex else clampedCursor - 1
                     }
                 },
-                onSelectCapability = viewModel::selectCapabilityDefault,
-                onOpenModelPicker = onOpenModelPicker,
-                onOpenApiKeys = onOpenApiKeys
+                onNext = {
+                    if (matchingIndices.isNotEmpty()) {
+                        activeMatchCursor = if (clampedCursor >= matchingIndices.lastIndex) 0 else clampedCursor + 1
+                    }
+                },
+                onClose = onCloseSearch
             )
-        } else {
-            LazyColumn(
-                state = listState,
-                contentPadding = PaddingValues(top = 8.dp, bottom = 32.dp),
-                modifier = Modifier
-                    .fillMaxSize()
-                    .widthIn(max = 760.dp)
-            ) {
-                items(
-                    items = messages,
-                    key = { it.id },
-                    contentType = { it.role }
-                ) { message ->
-                    if (message.role == "user") {
-                        UserMessageItem(
-                            message = message,
-                            onOpenImage = onOpenImage,
-                            onLongPress = onLongPressUserMessage,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    } else {
-                        AssistantMessageItem(
-                            message = message,
-                            apiKeys = apiKeys,
-                            customCloudflareModels = settings.customCloudflareModels,
-                            liveStream = if (liveStream?.messageId == message.id) liveStream else null,
-                            audioPlayback = audioPlayback,
-                            onRegenerate = { viewModel.regenerateMessage(message.id) },
-                            onRetryWithModel = { model -> viewModel.retryWithModel(message.id, model) },
-                            onDeleteMessage = { viewModel.deleteMessage(message.id) },
-                            onOpenApiKeys = onOpenApiKeys,
-                            onShareText = onShareText,
-                            onOpenImage = onOpenImage,
-                            onOpenVideo = onOpenVideo,
-                            onSaveMedia = viewModel::saveMediaToDevice,
-                            onToggleAudio = viewModel::toggleAudio,
-                            onSeekAudio = viewModel::seekAudio,
-                            onViewCode = onViewCode,
-                            onDownloadCode = viewModel::downloadCodeFile,
-                            onLongPressLink = onLongPressLink,
-                            onTapFootnote = onTapFootnote,
-                            onTapAbbreviation = onTapAbbreviation,
-                            onSelectText = onSelectText,
-                            modifier = Modifier.fillMaxWidth()
-                        )
+        }
+
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            contentAlignment = Alignment.TopCenter
+        ) {
+            if (messages.isEmpty()) {
+                EmptyChatCanvas(
+                    settings = settings,
+                    apiKeys = apiKeys,
+                    onSelectPrompt = { prompt ->
+                        if (!apiKeys.isConfigured(settings.effectiveProvider)) {
+                            viewModel.notify("Add your ${settings.effectiveProvider.label} API key first")
+                            onOpenApiKeys()
+                        } else if (settings.effectiveTask.requiredAttachmentType != null) {
+                            viewModel.loadPromptIntoComposer(prompt)
+                            val mediaLabel = if (settings.effectiveTask.requiredAttachmentType == AttachmentType.AUDIO) {
+                                "Record or attach an audio file, then tap Send"
+                            } else {
+                                "Tap Add photo below, then send your prompt"
+                            }
+                            viewModel.notify(mediaLabel)
+                        } else {
+                            viewModel.sendMessage(prompt)
+                        }
+                    },
+                    onSelectCapability = viewModel::selectCapabilityDefault,
+                    onOpenModelPicker = onOpenModelPicker,
+                    onOpenApiKeys = onOpenApiKeys
+                )
+            } else {
+                LazyColumn(
+                    state = listState,
+                    contentPadding = PaddingValues(top = 8.dp, bottom = 32.dp),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .widthIn(max = 760.dp)
+                ) {
+                    items(
+                        items = messages,
+                        key = { it.id },
+                        contentType = { it.role }
+                    ) { message ->
+                        val isHighlighted = highlightedMessageId == message.id
+                        if (message.role == "user") {
+                            UserMessageItem(
+                                message = message,
+                                onOpenImage = onOpenImage,
+                                onLongPress = onLongPressUserMessage,
+                                isSearchHighlighted = isHighlighted,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        } else {
+                            AssistantMessageItem(
+                                message = message,
+                                apiKeys = apiKeys,
+                                customCloudflareModels = settings.customCloudflareModels,
+                                liveStream = if (liveStream?.messageId == message.id) liveStream else null,
+                                audioPlayback = audioPlayback,
+                                onRegenerate = { viewModel.regenerateMessage(message.id) },
+                                onRetryWithModel = { model -> viewModel.retryWithModel(message.id, model) },
+                                onDeleteMessage = { viewModel.deleteMessage(message.id) },
+                                onOpenApiKeys = onOpenApiKeys,
+                                onShareText = onShareText,
+                                onOpenImage = onOpenImage,
+                                onOpenVideo = onOpenVideo,
+                                onSaveMedia = viewModel::saveMediaToDevice,
+                                onToggleAudio = viewModel::toggleAudio,
+                                onSeekAudio = viewModel::seekAudio,
+                                onViewCode = onViewCode,
+                                onDownloadCode = viewModel::downloadCodeFile,
+                                onLongPressLink = onLongPressLink,
+                                onTapFootnote = onTapFootnote,
+                                onTapAbbreviation = onTapAbbreviation,
+                                onSelectText = onSelectText,
+                                isSearchHighlighted = isHighlighted,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                }
+
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = showJumpToBottom,
+                    enter = fadeIn(),
+                    exit = fadeOut(),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 12.dp)
+                ) {
+                    Surface(
+                        onClick = {
+                            scope.launch {
+                                if (messages.isNotEmpty()) {
+                                    listState.animateScrollToItem(messages.lastIndex)
+                                }
+                            }
+                        },
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = BorderStroke(1.dp, onyxColors.hairlineStrong),
+                        shadowElevation = 4.dp,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .testTag("jump_to_bottom_button")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = stringResource(R.string.cd_jump_to_bottom),
+                                tint = MaterialTheme.colorScheme.onBackground,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
                 }
             }
+        }
+    }
+}
 
-            AnimatedVisibility(
-                visible = showJumpToBottom,
-                enter = fadeIn(),
-                exit = fadeOut(),
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 12.dp)
-            ) {
-                Surface(
-                    onClick = {
-                        scope.launch {
-                            if (messages.isNotEmpty()) {
-                                listState.animateScrollToItem(messages.lastIndex)
-                            }
-                        }
-                    },
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    border = BorderStroke(1.dp, onyxColors.hairlineStrong),
-                    shadowElevation = 4.dp,
-                    modifier = Modifier
-                        .size(40.dp)
-                        .testTag("jump_to_bottom_button")
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Rounded.KeyboardArrowDown,
-                            contentDescription = stringResource(R.string.cd_jump_to_bottom),
-                            tint = MaterialTheme.colorScheme.onBackground,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
+@Composable
+private fun InChatSearchBar(
+    query: String,
+    matchCount: Int,
+    activeIndex: Int,
+    onQueryChange: (String) -> Unit,
+    onPrev: () -> Unit,
+    onNext: () -> Unit,
+    onClose: () -> Unit
+) {
+    val onyxColors = LocalOnyxColors.current
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, onyxColors.hairlineStrong.copy(alpha = 0.7f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .widthIn(max = 760.dp)
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .testTag("in_chat_search_bar")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(44.dp)
+                .padding(start = 12.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Search,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(17.dp)
+            )
+            Box(modifier = Modifier.weight(1f)) {
+                if (query.isEmpty()) {
+                    Text(
+                        text = "Find in conversation…",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+                    )
                 }
+                BasicTextField(
+                    value = query,
+                    onValueChange = onQueryChange,
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(
+                        color = MaterialTheme.colorScheme.onBackground
+                    ),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("in_chat_search_input")
+                )
+            }
+            if (query.isNotBlank()) {
+                Text(
+                    text = if (matchCount == 0) "0" else "${activeIndex + 1}/$matchCount",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
+                    color = if (matchCount > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                IconButton(
+                    onClick = onPrev,
+                    enabled = matchCount > 1,
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.KeyboardArrowUp,
+                        contentDescription = "Previous match",
+                        tint = if (matchCount > 1) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                IconButton(
+                    onClick = onNext,
+                    enabled = matchCount > 1,
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = "Next match",
+                        tint = if (matchCount > 1) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+            IconButton(
+                onClick = onClose,
+                modifier = Modifier
+                    .size(36.dp)
+                    .testTag("close_in_chat_search_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Close,
+                    contentDescription = "Close search",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(17.dp)
+                )
             }
         }
     }
@@ -648,6 +894,7 @@ private fun ChatComposerHost(
     viewModel: ChatViewModel,
     onOpenApiKeys: () -> Unit,
     onOpenModelPicker: () -> Unit,
+    onOpenChatControls: () -> Unit,
     onOpenVoiceConfig: () -> Unit,
     onOpenTranslationConfig: () -> Unit,
     onToggleVoiceRecord: () -> Unit,
@@ -713,6 +960,7 @@ private fun ChatComposerHost(
         onCycleThinkingLevel = viewModel::cycleThinkingLevel,
         onOpenVoiceConfig = onOpenVoiceConfig,
         onOpenTranslationConfig = onOpenTranslationConfig,
-        onOpenModelPicker = onOpenModelPicker
+        onOpenModelPicker = onOpenModelPicker,
+        onOpenChatControls = onOpenChatControls
     )
 }

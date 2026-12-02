@@ -16,6 +16,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material3.Icon
@@ -44,8 +46,12 @@ import com.example.ui.theme.LocalOnyxColors
 fun OnyxTopBar(
     settings: ChatSettings,
     apiKeys: ApiKeysConfig,
+    hasMessages: Boolean = false,
+    isSearchOpen: Boolean = false,
     onOpenDrawer: () -> Unit,
     onOpenModelPicker: () -> Unit,
+    onToggleSearch: () -> Unit = {},
+    onOpenChatControls: () -> Unit = {},
     onOpenApiKeys: () -> Unit,
     onNewChat: () -> Unit,
     modifier: Modifier = Modifier
@@ -53,6 +59,7 @@ fun OnyxTopBar(
     val onyxColors = LocalOnyxColors.current
     val providerColor = onyxColors.providerAccent(settings.effectiveProvider)
     val activeKeyReady = apiKeys.isConfigured(settings.effectiveProvider)
+    val hasCustomControls = settings.hasCustomSystemControls
     val baseName = if (settings.activeCustomCloudflareModel == null && settings.model == AiModelOption.CUSTOM_OPENAI) {
         apiKeys.customModelId.substringAfterLast('/').ifBlank { settings.effectiveShortName }
     } else {
@@ -73,15 +80,15 @@ fun OnyxTopBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 6.dp)
+                .padding(horizontal = 6.dp, vertical = 6.dp)
                 .height(54.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             IconButton(
                 onClick = onOpenDrawer,
                 modifier = Modifier
-                    .size(48.dp)
+                    .size(44.dp)
                     .testTag("open_drawer_button")
             ) {
                 Icon(
@@ -92,102 +99,157 @@ fun OnyxTopBar(
                 )
             }
 
-            Surface(
-                onClick = onOpenModelPicker,
-                shape = RoundedCornerShape(999.dp),
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                border = BorderStroke(1.dp, providerColor.copy(alpha = 0.34f)),
-                modifier = Modifier
-                    .height(40.dp)
-                    .widthIn(min = 128.dp, max = 232.dp)
-                    .testTag("model_selector_pill")
-            ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(7.dp)
-                        .clip(CircleShape)
-                        .background(providerColor)
-                )
-                Text(
-                    text = pillLabel,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false)
-                )
-                Icon(
-                    imageVector = Icons.Rounded.KeyboardArrowDown,
-                    contentDescription = stringResource(R.string.cd_model_settings),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
-        }
-
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                IconButton(
-                    onClick = onOpenApiKeys,
-                    modifier = Modifier
-                        .size(44.dp)
-                        .testTag("api_keys_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Key,
-                        contentDescription = stringResource(R.string.cd_api_keys),
-                        tint = if (activeKeyReady) {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        } else {
-                            onyxColors.thinkingAccent
-                        },
-                        modifier = Modifier.size(19.dp)
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(top = 9.dp, end = 9.dp)
-                        .size(7.dp)
-                        .clip(CircleShape)
-                        .background(
-                            if (activeKeyReady) onyxColors.successAccent else onyxColors.thinkingAccent
-                        )
-                )
-            }
-
-            // Prominent top-right New Chat button (sculpted surface + custom compose-plus icon)
-            IconButton(
-                onClick = onNewChat,
-                modifier = Modifier
-                    .size(48.dp)
-                    .testTag("new_chat_button")
+            Box(
+                modifier = Modifier.weight(1f),
+                contentAlignment = Alignment.Center
             ) {
                 Surface(
-                    shape = RoundedCornerShape(13.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    border = BorderStroke(1.dp, onyxColors.hairlineStrong),
-                    modifier = Modifier.size(38.dp)
+                    onClick = onOpenModelPicker,
+                    shape = RoundedCornerShape(999.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(1.dp, providerColor.copy(alpha = 0.34f)),
+                    modifier = Modifier
+                        .height(39.dp)
+                        .widthIn(min = 104.dp, max = 220.dp)
+                        .testTag("model_selector_pill")
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(providerColor)
+                        )
+                        Text(
+                            text = pillLabel,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
                         Icon(
-                            painter = painterResource(id = R.drawable.ic_new_chat),
-                            contentDescription = stringResource(R.string.cd_new_chat),
-                            tint = MaterialTheme.colorScheme.onBackground,
-                            modifier = Modifier.size(21.dp)
+                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = stringResource(R.string.cd_model_settings),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(17.dp)
                         )
                     }
                 }
             }
-        }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(0.dp)
+            ) {
+                if (hasMessages) {
+                    IconButton(
+                        onClick = onToggleSearch,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .testTag("in_chat_search_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Search,
+                            contentDescription = "Search in chat",
+                            tint = if (isSearchOpen) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                }
+
+                Box(contentAlignment = Alignment.Center) {
+                    IconButton(
+                        onClick = onOpenChatControls,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .testTag("chat_controls_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Tune,
+                            contentDescription = "Chat controls",
+                            tint = if (hasCustomControls) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                    if (hasCustomControls) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = 8.dp, end = 8.dp)
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primary)
+                        )
+                    }
+                }
+
+                Box(contentAlignment = Alignment.Center) {
+                    IconButton(
+                        onClick = onOpenApiKeys,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .testTag("api_keys_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Key,
+                            contentDescription = stringResource(R.string.cd_api_keys),
+                            tint = if (activeKeyReady) {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            } else {
+                                onyxColors.thinkingAccent
+                            },
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 8.dp, end = 8.dp)
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (activeKeyReady) onyxColors.successAccent else onyxColors.thinkingAccent
+                            )
+                    )
+                }
+
+                // Prominent top-right New Chat button (sculpted surface + custom compose-plus icon)
+                IconButton(
+                    onClick = onNewChat,
+                    modifier = Modifier
+                        .size(46.dp)
+                        .testTag("new_chat_button")
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(13.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = BorderStroke(1.dp, onyxColors.hairlineStrong),
+                        modifier = Modifier.size(37.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                painter = painterResource(id = R.drawable.ic_new_chat),
+                                contentDescription = stringResource(R.string.cd_new_chat),
+                                tint = MaterialTheme.colorScheme.onBackground,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+            }
         }
         Box(
             modifier = Modifier

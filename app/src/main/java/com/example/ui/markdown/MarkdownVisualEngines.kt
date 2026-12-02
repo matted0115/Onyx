@@ -9,6 +9,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -16,8 +17,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -34,9 +37,13 @@ import androidx.compose.material.icons.outlined.AccountTree
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.DataObject
 import androidx.compose.material.icons.outlined.Difference
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.OpenInFull
 import androidx.compose.material.icons.outlined.PieChart
+import androidx.compose.material.icons.outlined.ShowChart
+import androidx.compose.material.icons.outlined.Timeline
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowRight
 import androidx.compose.material3.HorizontalDivider
@@ -56,9 +63,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
@@ -546,9 +555,17 @@ internal fun OnyxChartCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.PieChart,
+                        imageVector = if (chart.kind == ChartKind.LINE || chart.kind == ChartKind.AREA) {
+                            Icons.Outlined.ShowChart
+                        } else {
+                            Icons.Outlined.PieChart
+                        },
                         contentDescription = null,
-                        tint = onyxColors.successAccent,
+                        tint = if (chart.kind == ChartKind.LINE || chart.kind == ChartKind.AREA) {
+                            onyxColors.geminiAccent
+                        } else {
+                            onyxColors.successAccent
+                        },
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
@@ -666,6 +683,158 @@ internal fun OnyxChartCard(
                                         text = "${item.label} · $pct%",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onBackground
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if (chart.kind == ChartKind.LINE || chart.kind == ChartKind.AREA) {
+                val values = remember(chart.items) { chart.items.map { it.value } }
+                val minVal = remember(values) { values.minOrNull() ?: 0.0 }
+                val maxVal = remember(values) { values.maxOrNull() ?: 1.0 }
+                val avgVal = remember(values) { if (values.isNotEmpty()) values.average() else 0.0 }
+                val span = (maxVal - minVal).takeIf { it > 0.0001 } ?: 1.0
+                val lineAccent = onyxColors.geminiAccent
+                val gridColor = onyxColors.hairlineSubtle.copy(alpha = 0.7f)
+                val dotBg = onyxColors.codeBackground
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Canvas(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(148.dp)
+                    ) {
+                        val padH = 10.dp.toPx()
+                        val padV = 12.dp.toPx()
+                        val plotW = (size.width - padH * 2f).coerceAtLeast(1f)
+                        val plotH = (size.height - padV * 2f).coerceAtLeast(1f)
+
+                        // Subtle horizontal reference gridlines
+                        for (g in 0..3) {
+                            val gy = padV + plotH * (g / 3f)
+                            drawLine(
+                                color = gridColor,
+                                start = Offset(padH, gy),
+                                end = Offset(size.width - padH, gy),
+                                strokeWidth = 1.dp.toPx()
+                            )
+                        }
+
+                        val pts = chart.items.mapIndexed { idx, item ->
+                            val xFrac = if (chart.items.size == 1) 0.5f else idx.toFloat() / (chart.items.size - 1).toFloat()
+                            val yFrac = ((item.value - minVal) / span).toFloat().coerceIn(0f, 1f)
+                            Offset(
+                                x = padH + xFrac * plotW,
+                                y = padV + (1f - yFrac) * plotH
+                            )
+                        }
+
+                        if (pts.size >= 2) {
+                            val linePath = Path().apply {
+                                moveTo(pts.first().x, pts.first().y)
+                                for (k in 1 until pts.size) {
+                                    val prev = pts[k - 1]
+                                    val cur = pts[k]
+                                    val midX = (prev.x + cur.x) / 2f
+                                    cubicTo(midX, prev.y, midX, cur.y, cur.x, cur.y)
+                                }
+                            }
+
+                            val fillPath = Path().apply {
+                                addPath(linePath)
+                                lineTo(pts.last().x, padV + plotH)
+                                lineTo(pts.first().x, padV + plotH)
+                                close()
+                            }
+
+                            val areaAlpha = if (chart.kind == ChartKind.AREA) 0.34f else 0.16f
+                            drawPath(
+                                path = fillPath,
+                                brush = Brush.verticalGradient(
+                                    colors = listOf(lineAccent.copy(alpha = areaAlpha), Color.Transparent),
+                                    startY = padV,
+                                    endY = padV + plotH
+                                )
+                            )
+
+                            drawPath(
+                                path = linePath,
+                                color = lineAccent,
+                                style = Stroke(
+                                    width = 2.4.dp.toPx(),
+                                    cap = StrokeCap.Round,
+                                    join = StrokeJoin.Round
+                                )
+                            )
+                        }
+
+                        pts.forEach { pt ->
+                            drawCircle(color = dotBg, radius = 4.6.dp.toPx(), center = pt)
+                            drawCircle(color = lineAccent, radius = 3.2.dp.toPx(), center = pt)
+                        }
+                    }
+
+                    // X-axis labels row
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        val maxLabels = 6
+                        val step = ((chart.items.size - 1) / (maxLabels - 1).coerceAtLeast(1)).coerceAtLeast(1)
+                        val shown = if (chart.items.size <= maxLabels) {
+                            chart.items
+                        } else {
+                            chart.items.filterIndexed { i, _ -> i % step == 0 || i == chart.items.lastIndex }
+                        }
+                        shown.forEach { datum ->
+                            Text(
+                                text = datum.label,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    // Min / Avg / Max quick stat strip
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(
+                            "Min" to formatCompactNumber(minVal),
+                            "Avg" to formatCompactNumber(avgVal),
+                            "Max" to formatCompactNumber(maxVal)
+                        ).forEach { (lbl, valueStr) ->
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = BorderStroke(1.dp, onyxColors.hairlineSubtle)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = lbl,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = valueStr,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = JetBrainsMonoFamily,
+                                            fontWeight = FontWeight.SemiBold
+                                        ),
+                                        color = lineAccent
                                     )
                                 }
                             }
@@ -847,6 +1016,496 @@ internal fun OnyxMarkdownImageCard(
                     textAlign = TextAlign.Start,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                 )
+            }
+        }
+    }
+}
+
+/**
+ * Native Mermaid Timeline & Gantt Roadmap Engine (`mermaid timeline` & `mermaid gantt`):
+ * Renders a sleek vertical milestone rail with period chips, phase details, and Visual/Source toggle.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun OnyxTimelineCard(
+    block: MarkdownBlock.TimelineBlock,
+    onViewCode: () -> Unit
+) {
+    val onyxColors = LocalOnyxColors.current
+    var showSource by remember(block.rawSource) { mutableStateOf(false) }
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = onyxColors.codeBackground,
+        border = BorderStroke(1.dp, onyxColors.hairlineSubtle),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("timeline_card")
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            DisableSelection {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(onyxColors.codeHeader)
+                        .padding(start = 12.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Timeline,
+                        contentDescription = null,
+                        tint = onyxColors.thinkingAccent,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = block.title,
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Surface(
+                        onClick = { showSource = !showSource },
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = BorderStroke(1.dp, onyxColors.hairlineSubtle)
+                    ) {
+                        Text(
+                            text = if (showSource) "Roadmap" else "Source",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                    IconButton(onClick = onViewCode, modifier = Modifier.size(34.dp)) {
+                        Icon(
+                            imageVector = Icons.Outlined.OpenInFull,
+                            contentDescription = "Expand timeline source",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                }
+            }
+
+            HorizontalDivider(color = onyxColors.hairlineSubtle, thickness = 1.dp)
+
+            if (showSource) {
+                Text(
+                    text = block.rawSource,
+                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFamily),
+                    color = onyxColors.syntaxPlain,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(14.dp)
+                )
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                ) {
+                    block.milestones.forEachIndexed { idx, milestone ->
+                        val isLast = idx == block.milestones.lastIndex
+                        val dotColor = CHART_PALETTE[idx % CHART_PALETTE.size]
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(IntrinsicSize.Min),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.width(16.dp).fillMaxHeight()
+                            ) {
+                                Spacer(modifier = Modifier.height(5.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .size(10.dp)
+                                        .clip(CircleShape)
+                                        .background(dotColor)
+                                )
+                                if (!isLast) {
+                                    Box(
+                                        modifier = Modifier
+                                            .width(2.dp)
+                                            .weight(1f)
+                                            .padding(vertical = 3.dp)
+                                            .background(onyxColors.hairlineStrong.copy(alpha = 0.65f))
+                                    )
+                                }
+                            }
+
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(bottom = if (isLast) 2.dp else 14.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = milestone.period,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = JetBrainsMonoFamily,
+                                        fontWeight = FontWeight.SemiBold
+                                    ),
+                                    color = dotColor
+                                )
+                                Text(
+                                    text = milestone.title,
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                    color = MaterialTheme.colorScheme.onBackground
+                                )
+                                if (milestone.details.isNotEmpty()) {
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        milestone.details.forEach { detail ->
+                                            Surface(
+                                                shape = RoundedCornerShape(7.dp),
+                                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                                border = BorderStroke(1.dp, onyxColors.hairlineSubtle)
+                                            ) {
+                                                Text(
+                                                    text = detail,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Interactive Collapsible JSON Tree Inspector Engine (` ```json ` / ` ```jsonc `):
+ * Lets users inspect structured JSON payloads with collapsible objects/arrays, syntax-typed values,
+ * item counts, 1-tap value copy, Tree/Raw toggle, Expand, and Save `.json`.
+ */
+@Composable
+internal fun OnyxJsonTreeCard(
+    block: MarkdownBlock.JsonTreeBlock,
+    onViewCode: () -> Unit,
+    onDownloadCode: () -> Unit
+) {
+    val onyxColors = LocalOnyxColors.current
+    val clipboard = LocalClipboardManager.current
+    val haptics = LocalHapticFeedback.current
+    var showRaw by remember(block.rawJson.hashCode()) { mutableStateOf(false) }
+    var copiedFeedback by remember(block.rawJson.hashCode()) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(copiedFeedback) {
+        if (copiedFeedback != null) {
+            delay(1500L)
+            copiedFeedback = null
+        }
+    }
+
+    val summaryCount = remember(block.root) {
+        when (val r = block.root) {
+            is JsonTreeNode.ObjectNode -> "${r.entries.size} keys"
+            is JsonTreeNode.ArrayNode -> "${r.items.size} items"
+            is JsonTreeNode.PrimitiveNode -> "value"
+        }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = onyxColors.codeBackground,
+        border = BorderStroke(1.dp, onyxColors.hairlineSubtle),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("json_tree_card")
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            DisableSelection {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(onyxColors.codeHeader)
+                        .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.DataObject,
+                        contentDescription = null,
+                        tint = onyxColors.syntaxKeyword,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = copiedFeedback ?: "JSON · $summaryCount",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = if (copiedFeedback != null) onyxColors.successAccent else MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Surface(
+                        onClick = { showRaw = !showRaw },
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = BorderStroke(1.dp, onyxColors.hairlineSubtle)
+                    ) {
+                        Text(
+                            text = if (showRaw) "Tree" else "Raw",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            clipboard.setText(AnnotatedString(block.rawJson))
+                            copiedFeedback = "Copied JSON"
+                        },
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (copiedFeedback == "Copied JSON") Icons.Outlined.Check else Icons.Outlined.ContentCopy,
+                            contentDescription = "Copy JSON",
+                            tint = if (copiedFeedback == "Copied JSON") onyxColors.successAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                    IconButton(onClick = onDownloadCode, modifier = Modifier.size(34.dp)) {
+                        Icon(
+                            imageVector = Icons.Outlined.Download,
+                            contentDescription = "Download JSON",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                    IconButton(onClick = onViewCode, modifier = Modifier.size(34.dp)) {
+                        Icon(
+                            imageVector = Icons.Outlined.OpenInFull,
+                            contentDescription = "Expand JSON",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                }
+            }
+
+            HorizontalDivider(color = onyxColors.hairlineSubtle, thickness = 1.dp)
+
+            if (showRaw) {
+                Text(
+                    text = block.rawJson,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontFamily = JetBrainsMonoFamily,
+                        fontSize = 12.sp,
+                        lineHeight = 18.sp
+                    ),
+                    color = onyxColors.syntaxPlain,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(12.dp)
+                )
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 10.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    JsonTreeNodeRow(
+                        label = null,
+                        node = block.root,
+                        depth = 0,
+                        onCopyValue = { label, rawVal ->
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            clipboard.setText(AnnotatedString(rawVal))
+                            copiedFeedback = "Copied $label"
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun JsonTreeNodeRow(
+    label: String?,
+    node: JsonTreeNode,
+    depth: Int,
+    onCopyValue: (label: String, value: String) -> Unit
+) {
+    val onyxColors = LocalOnyxColors.current
+    val indent = (depth * 14).dp
+
+    when (node) {
+        is JsonTreeNode.PrimitiveNode -> {
+            val valColor = when (node.kind) {
+                JsonPrimitiveKind.STRING -> onyxColors.syntaxString
+                JsonPrimitiveKind.NUMBER -> onyxColors.syntaxNumber
+                JsonPrimitiveKind.BOOLEAN -> onyxColors.syntaxKeyword
+                JsonPrimitiveKind.NULL -> onyxColors.syntaxComment
+            }
+            val cleanCopy = if (node.kind == JsonPrimitiveKind.STRING) {
+                node.displayValue.removeSurrounding("\"")
+            } else {
+                node.displayValue
+            }
+            Row(
+                modifier = Modifier
+                    .padding(start = indent)
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable { onCopyValue(label ?: "value", cleanCopy) }
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                if (label != null) {
+                    Text(
+                        text = "$label:",
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontFamily = JetBrainsMonoFamily,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium
+                        ),
+                        color = onyxColors.geminiAccent
+                    )
+                }
+                Text(
+                    text = node.displayValue,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontFamily = JetBrainsMonoFamily,
+                        fontSize = 12.sp
+                    ),
+                    color = valColor
+                )
+            }
+        }
+
+        is JsonTreeNode.ObjectNode -> {
+            var expanded by remember(label, depth, node.entries.size) { mutableStateOf(depth < 2) }
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Row(
+                    modifier = Modifier
+                        .padding(start = indent)
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable { expanded = !expanded }
+                        .padding(horizontal = 3.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    DisableSelection {
+                        Icon(
+                            imageVector = if (expanded) Icons.Rounded.KeyboardArrowDown else Icons.Rounded.KeyboardArrowRight,
+                            contentDescription = if (expanded) "Collapse object" else "Expand object",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                    if (label != null) {
+                        Text(
+                            text = "$label:",
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontFamily = JetBrainsMonoFamily,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium
+                            ),
+                            color = onyxColors.geminiAccent
+                        )
+                    }
+                    Text(
+                        text = if (expanded) "{${node.entries.size}}" else "{ ${node.entries.size} keys }",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (expanded) {
+                    node.entries.take(40).forEach { (k, child) ->
+                        JsonTreeNodeRow(
+                            label = k,
+                            node = child,
+                            depth = depth + 1,
+                            onCopyValue = onCopyValue
+                        )
+                    }
+                    if (node.entries.size > 40) {
+                        Text(
+                            text = "… +${node.entries.size - 40} more keys (tap Expand)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = ((depth + 1) * 14).dp, top = 2.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        is JsonTreeNode.ArrayNode -> {
+            var expanded by remember(label, depth, node.items.size) { mutableStateOf(depth < 2 && node.items.size <= 10) }
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Row(
+                    modifier = Modifier
+                        .padding(start = indent)
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable { expanded = !expanded }
+                        .padding(horizontal = 3.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    DisableSelection {
+                        Icon(
+                            imageVector = if (expanded) Icons.Rounded.KeyboardArrowDown else Icons.Rounded.KeyboardArrowRight,
+                            contentDescription = if (expanded) "Collapse array" else "Expand array",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                    if (label != null) {
+                        Text(
+                            text = "$label:",
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontFamily = JetBrainsMonoFamily,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium
+                            ),
+                            color = onyxColors.geminiAccent
+                        )
+                    }
+                    Text(
+                        text = "[${node.items.size}]",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
+                        color = onyxColors.syntaxType
+                    )
+                }
+                if (expanded) {
+                    node.items.take(30).forEachIndexed { idx, child ->
+                        JsonTreeNodeRow(
+                            label = "[$idx]",
+                            node = child,
+                            depth = depth + 1,
+                            onCopyValue = onCopyValue
+                        )
+                    }
+                    if (node.items.size > 30) {
+                        Text(
+                            text = "… +${node.items.size - 30} more items (tap Expand)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = ((depth + 1) * 14).dp, top = 2.dp)
+                        )
+                    }
+                }
             }
         }
     }

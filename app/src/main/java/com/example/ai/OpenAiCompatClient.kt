@@ -33,6 +33,7 @@ object OpenAiCompatClient {
         apiKey: String,
         modelId: String,
         messages: List<OpenAiChatMessage>,
+        temperature: Float? = null,
         onDelta: (thoughtChunk: String, answerChunk: String) -> Unit
     ) = withContext(Dispatchers.IO) {
         val cleanKey = apiKey.trim()
@@ -94,6 +95,9 @@ object OpenAiCompatClient {
             put("model", cleanModel)
             put("messages", msgArray)
             put("stream", true)
+            if (temperature != null) {
+                put("temperature", temperature.toDouble())
+            }
         }
 
         val request = Request.Builder()
@@ -102,6 +106,14 @@ object OpenAiCompatClient {
             .header("Accept", "text/event-stream")
             .post(payload.toString().toRequestBody(JSON_MEDIA))
             .build()
+
+        val splitter = ThinkTagStreamSplitter { t, a ->
+            if (t.isNotEmpty() || a.isNotEmpty()) onDelta(t, a)
+        }
+        val routedDelta: (String, String) -> Unit = { explicitThought, rawAnswer ->
+            if (explicitThought.isNotEmpty()) onDelta(explicitThought, "")
+            if (rawAnswer.isNotEmpty()) splitter.push(rawAnswer)
+        }
 
         val call = OnyxHttpClient.shared.newCall(request)
         try {
@@ -121,7 +133,7 @@ object OpenAiCompatClient {
                         .orEmpty()
                     val answer = message?.optNullableString("content").orEmpty()
                     if (thought.isNotEmpty() || answer.isNotEmpty()) {
-                        onDelta(thought, answer)
+                        routedDelta(thought, answer)
                     }
                     return@withContext
                 }
@@ -143,11 +155,12 @@ object OpenAiCompatClient {
                         .ifEmpty { delta.optNullableString("reasoning") }
                     val answer = delta.optNullableString("content")
                     if (thought.isNotEmpty() || answer.isNotEmpty()) {
-                        onDelta(thought, answer)
+                        routedDelta(thought, answer)
                     }
                 }
             }
         } finally {
+            splitter.flush()
             call.cancel()
         }
     }

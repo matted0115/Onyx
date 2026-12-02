@@ -76,8 +76,10 @@ import com.example.data.model.ChatSettings
 import com.example.data.model.ModelCapability
 import com.example.data.model.ModelTask
 import com.example.data.model.TtsLanguageMode
+import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalOnyxColors
 import java.io.File
+import java.util.Locale
 
 @Composable
 fun ChatComposer(
@@ -99,6 +101,7 @@ fun ChatComposer(
     onOpenVoiceConfig: () -> Unit,
     onOpenTranslationConfig: () -> Unit,
     onOpenModelPicker: () -> Unit,
+    onOpenChatControls: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val onyxColors = LocalOnyxColors.current
@@ -466,7 +469,56 @@ fun ChatComposer(
                         }
                     }
 
+                    if (settings.hasCustomSystemControls && settings.effectiveTask == ModelTask.CHAT) {
+                        Spacer(modifier = Modifier.width(6.dp))
+                        val controlTag = buildString {
+                            if (settings.systemPrompt.isNotBlank()) {
+                                append("Custom")
+                            } else if (settings.activePersonaId != "default") {
+                                append(settings.activePersonaName.substringBefore(' '))
+                            }
+                            if (settings.temperature != null) {
+                                if (isNotEmpty()) append(" · ")
+                                append("T${String.format(Locale.US, "%.1f", settings.temperature)}")
+                            }
+                        }
+                        Surface(
+                            onClick = onOpenChatControls,
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                            modifier = Modifier
+                                .height(34.dp)
+                                .testTag("composer_persona_pill")
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 10.dp)
+                            ) {
+                                Text(
+                                    text = controlTag,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+
                     Spacer(modifier = Modifier.weight(1f))
+
+                    if (draft.length > 120 && !isGenerating) {
+                        val words = remember(draft.length) {
+                            draft.trim().split(Regex("\\s+")).count { it.isNotEmpty() }
+                        }
+                        Text(
+                            text = "${words}w",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                            modifier = Modifier.padding(end = 4.dp)
+                        )
+                    }
 
                     // Voice recording button for Speech-to-Text models
                     if (settings.isStt && !isGenerating) {

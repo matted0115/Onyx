@@ -432,6 +432,20 @@ fun OnyxThoughtMarkdownContent(
                             color = bodyColor
                         )
                     }
+                    is MarkdownBlock.TimelineBlock -> {
+                        Text(
+                            text = "${block.title} (${block.milestones.size} milestones)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = bodyColor
+                        )
+                    }
+                    is MarkdownBlock.JsonTreeBlock -> {
+                        Text(
+                            text = "JSON (${block.fallbackCodeBlock.lineCount} lines)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = bodyColor
+                        )
+                    }
                     is MarkdownBlock.ImageBlock -> {
                         Text(
                             text = block.alt.ifBlank { block.url },
@@ -777,6 +791,21 @@ private fun MarkdownBlocksColumn(
                     OnyxChartCard(
                         block = block,
                         onViewCode = { onViewCode(block.fallbackCodeBlock) }
+                    )
+                }
+
+                is MarkdownBlock.TimelineBlock -> {
+                    OnyxTimelineCard(
+                        block = block,
+                        onViewCode = { onViewCode(block.fallbackCodeBlock) }
+                    )
+                }
+
+                is MarkdownBlock.JsonTreeBlock -> {
+                    OnyxJsonTreeCard(
+                        block = block,
+                        onViewCode = { onViewCode(block.fallbackCodeBlock) },
+                        onDownloadCode = { onDownloadCode(block.fallbackCodeBlock) }
                     )
                 }
 

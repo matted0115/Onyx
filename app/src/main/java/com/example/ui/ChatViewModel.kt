@@ -210,6 +210,48 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun updateSystemControls(
+        personaId: String,
+        systemPrompt: String,
+        temperature: Float?,
+        backgroundContinuationEnabled: Boolean
+    ) {
+        viewModelScope.launch {
+            settingsRepository.updateSystemControls(
+                personaId = personaId,
+                systemPrompt = systemPrompt,
+                temperature = temperature,
+                backgroundContinuationEnabled = backgroundContinuationEnabled
+            )
+            _snackbarEvents.tryEmit("Chat controls updated")
+        }
+    }
+
+    fun buildActiveThreadTranscript(): String {
+        val threadId = _activeThreadId.value
+        val title = threads.value.firstOrNull { it.id == threadId }?.title ?: "Onyx Conversation"
+        return CodeFileExporter.formatThreadAsMarkdown(title, messages.value)
+    }
+
+    fun exportActiveThreadToMarkdown() {
+        val currentMessages = messages.value
+        if (currentMessages.isEmpty()) {
+            _snackbarEvents.tryEmit("No messages to export yet")
+            return
+        }
+        val threadId = _activeThreadId.value
+        val title = threads.value.firstOrNull { it.id == threadId }?.title ?: "Onyx Conversation"
+        viewModelScope.launch {
+            val result = CodeFileExporter.exportThreadToDownloads(
+                context = getApplication(),
+                title = title,
+                messages = currentMessages
+            )
+            result.onSuccess { msg -> _snackbarEvents.tryEmit(msg) }
+                .onFailure { err -> _snackbarEvents.tryEmit(err.localizedMessage ?: "Export failed") }
+        }
+    }
+
     fun saveSarvamKey(key: String) {
         apiKeyVault.saveSarvamKey(key)
         _snackbarEvents.tryEmit("Sarvam API key saved on device")

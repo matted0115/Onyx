@@ -3,6 +3,7 @@ package com.example
 import com.example.ai.CloudflareAiClient
 import com.example.ai.ThinkTagStreamSplitter
 import com.example.data.export.CodeFileExporter
+import com.example.data.local.ChatMessageEntity
 import com.example.data.media.MediaProcessor
 import com.example.data.model.AiModelOption
 import com.example.data.model.AttachmentItem
@@ -14,14 +15,18 @@ import com.example.data.model.MediaRequirementValidator
 import com.example.data.model.ModelCapability
 import com.example.data.model.ModelProvider
 import com.example.data.model.ModelTask
+import com.example.data.model.PersonaCatalog
 import com.example.data.model.ThinkingLevelOption
 import com.example.data.model.TtsLanguageMode
 import com.example.data.preferences.ApiKeysConfig
 import com.example.ui.markdown.CalloutKind
 import com.example.ui.markdown.ChartKind
 import com.example.ui.markdown.DiagramKind
+import com.example.ui.markdown.JsonPrimitiveKind
+import com.example.ui.markdown.JsonTreeNode
 import com.example.ui.markdown.ListItemKind
 import com.example.ui.markdown.MarkdownBlock
+import com.example.ui.markdown.MarkdownDocumentCache
 import com.example.ui.markdown.MarkdownEmojiAndHtml
 import com.example.ui.markdown.TableAlignment
 import com.example.ui.markdown.formatMathExpression
@@ -35,6 +40,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -517,5 +523,146 @@ class ExampleUnitTest {
         assertEquals("A & B — C → D", MarkdownEmojiAndHtml.decodeHtmlEntities("A &amp; B &mdash; C &rarr; D"))
         assertNotNull(MarkdownEmojiAndHtml.parseHexColor("#3B82F6"))
         assertNull(MarkdownEmojiAndHtml.parseHexColor("#XYZ"))
+    }
+
+    @Test
+    fun markdownParsesJsonTreeLineAreaChartsTimelinesAndGanttRoadmaps() {
+        val md = """
+            ```json
+            {
+              "app": "Onyx",
+              "version": 11,
+              "batterySmart": true,
+              "engines": ["json", "line", "timeline"],
+              "meta": null
+            }
+            ```
+
+            ```json
+            { invalid json should fall back cleanly
+            ```
+
+            ```mermaid
+            xychart-beta
+              title "Throughput"
+              x-axis [Jan, Feb, Mar, Apr]
+              line [12, 24, 19, 38]
+            ```
+
+            ```chart
+            {"type":"area","title":"Battery Saved","labels":["D1","D2","D3"],"values":[10,22,35]}
+            ```
+
+            ```mermaid
+            timeline
+              title Release Milestones
+              section Phase 1
+              v10 : Visual Engines : Diff, Charts
+              v11 : Adaptive Background : JSON Tree
+            ```
+
+            ```mermaid
+            gantt
+              title Delivery Plan
+              section Core
+              Engine Upgrade : active, 2026-04-01, 5d
+            ```
+        """.trimIndent()
+
+        val blocks = parseMarkdownBlocks(md)
+
+        val jsonBlock = blocks.filterIsInstance<MarkdownBlock.JsonTreeBlock>().firstOrNull()
+        assertNotNull(jsonBlock)
+        val rootObj = jsonBlock!!.root as JsonTreeNode.ObjectNode
+        assertEquals(5, rootObj.entries.size)
+        val enginesNode = rootObj.entries.first { it.first == "engines" }.second as JsonTreeNode.ArrayNode
+        assertEquals(3, enginesNode.items.size)
+        val boolNode = rootObj.entries.first { it.first == "batterySmart" }.second as JsonTreeNode.PrimitiveNode
+        assertEquals(JsonPrimitiveKind.BOOLEAN, boolNode.kind)
+
+        // Invalid JSON falls back safely to standard CodeBlock without crashing
+        val fallbackCode = blocks.filterIsInstance<MarkdownBlock.CodeBlock>().firstOrNull { it.language == "json" }
+        assertNotNull(fallbackCode)
+
+        val charts = blocks.filterIsInstance<MarkdownBlock.ChartBlock>()
+        assertEquals(2, charts.size)
+        assertEquals(ChartKind.LINE, charts[0].chart.kind)
+        assertEquals("Throughput", charts[0].chart.title)
+        assertEquals(4, charts[0].chart.items.size)
+        assertEquals(ChartKind.AREA, charts[1].chart.kind)
+        assertEquals("Battery Saved", charts[1].chart.title)
+
+        val timelines = blocks.filterIsInstance<MarkdownBlock.TimelineBlock>()
+        assertEquals(2, timelines.size)
+        assertEquals("Release Milestones", timelines[0].title)
+        assertEquals(2, timelines[0].milestones.size)
+        assertEquals("Delivery Plan", timelines[1].title)
+        assertEquals("Engine Upgrade", timelines[1].milestones[0].title)
+    }
+
+    @Test
+    fun markdownDocumentCacheMemoizesAndMathFormatsMatricesAndCalculus() {
+        MarkdownDocumentCache.clear()
+        val md = "# Cached Heading\n\nSome **bold** text."
+        val first = MarkdownDocumentCache.getOrParse(md)
+        val second = MarkdownDocumentCache.getOrParse(md)
+        assertSame(first, second)
+
+        val matrix = formatMathExpression("""\begin{pmatrix} 1 & 2 \\ 3 & 4 \end{pmatrix}""")
+        assertTrue(matrix.contains("( 1  2 )"))
+        assertTrue(matrix.contains("( 3  4 )"))
+
+        val calculus = formatMathExpression("""\int_0^{\infty} \sqrt{x} \implies x \in \mathbb{R}""")
+        assertTrue(calculus.contains("∫"))
+        assertTrue(calculus.contains("∞"))
+        assertTrue(calculus.contains("√x"))
+        assertTrue(calculus.contains("⇒"))
+        assertTrue(calculus.contains("∈"))
+    }
+
+    @Test
+    fun personaCatalogSystemControlsAndMarkdownThreadExportWorkCleanly() {
+        assertEquals(6, PersonaCatalog.presets.size)
+
+        val defaultSettings = ChatSettings()
+        assertFalse(defaultSettings.hasCustomSystemControls)
+        assertEquals("", defaultSettings.effectiveSystemPrompt)
+        assertTrue(defaultSettings.backgroundContinuationEnabled)
+
+        val engineerSettings = defaultSettings.copy(activePersonaId = "engineer", temperature = 0.2f)
+        assertTrue(engineerSettings.hasCustomSystemControls)
+        assertEquals("Principal Engineer", engineerSettings.activePersonaName)
+        assertTrue(engineerSettings.effectiveSystemPrompt.contains("principal software engineer"))
+
+        val overridden = engineerSettings.copy(systemPrompt = "Always answer in bullet points.")
+        assertEquals("Always answer in bullet points.", overridden.effectiveSystemPrompt)
+
+        val transcript = CodeFileExporter.formatThreadAsMarkdown(
+            title = "Architecture Review",
+            messages = listOf(
+                ChatMessageEntity(
+                    id = "1",
+                    threadId = "t1",
+                    role = "user",
+                    content = "How does adaptive backgrounding work?",
+                    timestamp = 1_770_000_000_000L
+                ),
+                ChatMessageEntity(
+                    id = "2",
+                    threadId = "t1",
+                    role = "model",
+                    content = "It promotes to a dataSync service only when backgrounded.",
+                    thoughtProcess = "Explain foreground vs background handoff clearly.",
+                    modelId = "gemini-3.8-flash",
+                    timestamp = 1_770_000_005_000L
+                )
+            )
+        )
+        assertTrue(transcript.contains("# Architecture Review"))
+        assertTrue(transcript.contains("## You"))
+        assertTrue(transcript.contains("## gemini-3.8-flash"))
+        assertTrue(transcript.contains("<summary>Thinking Process</summary>"))
+        assertTrue(transcript.contains("How does adaptive backgrounding work?"))
+        assertTrue(transcript.contains("It promotes to a dataSync service only when backgrounded."))
     }
 }

@@ -5,11 +5,14 @@ import android.content.Context
 import android.net.Uri
 import android.os.Environment
 import android.provider.MediaStore
+import com.example.data.local.ChatMessageEntity
 import com.example.data.model.AttachmentItem
 import com.example.data.model.AttachmentType
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 
 data class CodeLanguageSpec(
@@ -189,6 +192,65 @@ object CodeFileExporter {
             resolver.update(uri, values, null, null)
             "Saved to $label"
         }
+    }
+
+    fun formatThreadAsMarkdown(
+        title: String,
+        messages: List<ChatMessageEntity>
+    ): String {
+        val safeTitle = title.trim().ifBlank { "Onyx Conversation" }
+        val dateFmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
+        return buildString {
+            appendLine("# $safeTitle")
+            appendLine()
+            appendLine("> Exported from Onyx · ${dateFmt.format(Date())}")
+            appendLine()
+            messages.forEachIndexed { idx, msg ->
+                val isUser = msg.role == "user"
+                val timeStr = if (msg.timestamp > 0L) dateFmt.format(Date(msg.timestamp)) else ""
+                val header = if (isUser) {
+                    "## You" + if (timeStr.isNotBlank()) " · $timeStr" else ""
+                } else {
+                    val modelTag = msg.modelId.substringAfterLast('/').ifBlank { "Assistant" }
+                    "## $modelTag" + if (timeStr.isNotBlank()) " · $timeStr" else ""
+                }
+                appendLine(header)
+                appendLine()
+                if (!isUser && msg.thoughtProcess.isNotBlank()) {
+                    appendLine("<details>")
+                    appendLine("<summary>Thinking Process</summary>")
+                    appendLine()
+                    appendLine(msg.thoughtProcess.trim())
+                    appendLine()
+                    appendLine("</details>")
+                    appendLine()
+                }
+                if (msg.content.isNotBlank()) {
+                    appendLine(msg.content.trim())
+                    appendLine()
+                }
+                if (idx < messages.lastIndex) {
+                    appendLine("---")
+                    appendLine()
+                }
+            }
+        }.trimEnd() + "\n"
+    }
+
+    suspend fun exportThreadToDownloads(
+        context: Context,
+        title: String,
+        messages: List<ChatMessageEntity>
+    ): Result<String> {
+        val markdown = formatThreadAsMarkdown(title, messages)
+        val baseSlug = sanitizeFileName(title.ifBlank { "onyx_chat" }).removeSuffix(".md")
+        val fileName = "${baseSlug.take(48)}.md"
+        return saveCodeToDownloads(
+            context = context,
+            fileName = fileName,
+            code = markdown,
+            mimeType = "text/markdown"
+        )
     }
 
     fun sanitizeFileName(raw: String): String {
