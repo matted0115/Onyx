@@ -60,11 +60,13 @@ import com.example.data.local.ChatMessageEntity
 import com.example.data.model.AttachmentItem
 import com.example.data.model.AttachmentJsonCodec
 import com.example.data.model.AttachmentType
+import com.example.ui.components.AbbreviationDetailSheet
 import com.example.ui.components.ApiKeysSheet
 import com.example.ui.components.AssistantMessageItem
 import com.example.ui.components.ChatComposer
 import com.example.ui.components.CodeViewerOverlay
 import com.example.ui.components.EmptyChatCanvas
+import com.example.ui.components.FootnoteDetailSheet
 import com.example.ui.components.ImageLightboxOverlay
 import com.example.ui.components.LinkActionsSheet
 import com.example.ui.components.ModelConfigSheet
@@ -77,10 +79,12 @@ import com.example.ui.components.UserMessageItem
 import com.example.ui.components.VideoPlayerOverlay
 import com.example.ui.components.VoiceConfigSheet
 import com.example.ui.markdown.MarkdownBlock
+import com.example.ui.markdown.MarkdownFootnote
 import com.example.ui.markdown.MarkdownLink
 import com.example.ui.markdown.openSafeExternalUrl
 import com.example.ui.theme.LocalOnyxColors
 import kotlinx.coroutines.launch
+import java.io.File
 
 @Composable
 fun OnyxApp(viewModel: ChatViewModel) {
@@ -100,6 +104,8 @@ fun OnyxApp(viewModel: ChatViewModel) {
     var activeVideoPlayer by remember { mutableStateOf<AttachmentItem?>(null) }
     var pendingSaveAsCode by remember { mutableStateOf<MarkdownBlock.CodeBlock?>(null) }
     var activeLinkActions by remember { mutableStateOf<MarkdownLink?>(null) }
+    var activeFootnote by remember { mutableStateOf<MarkdownFootnote?>(null) }
+    var activeAbbreviation by remember { mutableStateOf<Pair<String, String>?>(null) }
     var selectableTextContent by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
@@ -242,6 +248,8 @@ fun OnyxApp(viewModel: ChatViewModel) {
                     viewModel = viewModel,
                     onLongPressUserMessage = { selectedPromptMessage = it },
                     onLongPressLink = { activeLinkActions = it },
+                    onTapFootnote = { activeFootnote = it },
+                    onTapAbbreviation = { term, def -> activeAbbreviation = term to def },
                     onSelectText = { selectableTextContent = it },
                     onOpenImage = { lightboxPath = it },
                     onOpenVideo = { activeVideoPlayer = it },
@@ -386,9 +394,36 @@ fun OnyxApp(viewModel: ChatViewModel) {
             )
         }
 
+        activeFootnote?.let { footnote ->
+            FootnoteDetailSheet(
+                footnote = footnote,
+                onCopy = {
+                    clipboard.setText(AnnotatedString(footnote.text))
+                    viewModel.notify("Footnote copied")
+                },
+                onDismiss = { activeFootnote = null }
+            )
+        }
+
+        activeAbbreviation?.let { (term, definition) ->
+            AbbreviationDetailSheet(
+                term = term,
+                definition = definition,
+                onCopy = {
+                    clipboard.setText(AnnotatedString("$term: $definition"))
+                    viewModel.notify("Definition copied")
+                },
+                onDismiss = { activeAbbreviation = null }
+            )
+        }
+
         selectableTextContent?.let { content ->
             SelectableTextSheet(
                 text = content,
+                onCopySelection = { selected ->
+                    clipboard.setText(AnnotatedString(selected))
+                    viewModel.notify("Selection copied")
+                },
                 onCopyAll = {
                     clipboard.setText(AnnotatedString(content))
                     viewModel.notify("Response copied")
@@ -454,6 +489,8 @@ private fun ChatFeedHost(
     viewModel: ChatViewModel,
     onLongPressUserMessage: (ChatMessageEntity) -> Unit,
     onLongPressLink: (MarkdownLink) -> Unit,
+    onTapFootnote: (MarkdownFootnote) -> Unit,
+    onTapAbbreviation: (term: String, definition: String) -> Unit,
     onSelectText: (String) -> Unit,
     onOpenImage: (String) -> Unit,
     onOpenVideo: (AttachmentItem) -> Unit,
@@ -559,6 +596,8 @@ private fun ChatFeedHost(
                             onViewCode = onViewCode,
                             onDownloadCode = viewModel::downloadCodeFile,
                             onLongPressLink = onLongPressLink,
+                            onTapFootnote = onTapFootnote,
+                            onTapAbbreviation = onTapAbbreviation,
                             onSelectText = onSelectText,
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -631,7 +670,9 @@ private fun ChatComposerHost(
             false
         } else {
             messages.any { msg ->
-                AttachmentJsonCodec.decode(msg.attachmentsJson).any { it.type == requiredType }
+                AttachmentJsonCodec.decode(msg.attachmentsJson).any {
+                    it.type == requiredType && File(it.localFilePath).exists()
+                }
             }
         }
     }

@@ -91,6 +91,7 @@ import com.example.data.model.ModelTask
 import com.example.data.model.ThinkingLevelOption
 import com.example.data.preferences.ApiKeysConfig
 import com.example.ui.markdown.MarkdownBlock
+import com.example.ui.markdown.MarkdownFootnote
 import com.example.ui.markdown.MarkdownLink
 import com.example.ui.markdown.OnyxMarkdownContent
 import com.example.ui.markdown.OnyxThoughtMarkdownContent
@@ -235,6 +236,8 @@ fun AssistantMessageItem(
     onViewCode: (MarkdownBlock.CodeBlock) -> Unit,
     onDownloadCode: (MarkdownBlock.CodeBlock) -> Unit,
     onLongPressLink: (MarkdownLink) -> Unit = {},
+    onTapFootnote: (MarkdownFootnote) -> Unit = {},
+    onTapAbbreviation: (term: String, definition: String) -> Unit = { _, _ -> },
     onSelectText: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -319,46 +322,68 @@ fun AssistantMessageItem(
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 10.dp)
     ) {
-        // Editorial 1-line model provenance bar
+        // Editorial 1-line model provenance bar with provider accent & word/latency metrics
+        val responseWords = remember(effectiveAnswer.length, isGenerating) {
+            if (isGenerating || effectiveAnswer.isBlank()) 0
+            else effectiveAnswer.trim().split(Regex("\\s+")).count { it.isNotEmpty() }
+        }
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.padding(bottom = 8.dp)
+            modifier = Modifier.padding(bottom = 9.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(7.dp)
-                    .clip(CircleShape)
-                    .background(providerAccent)
-            )
-            Text(
-                text = modelLabel,
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.88f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false)
-            )
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = providerAccent.copy(alpha = 0.12f),
+                border = BorderStroke(1.dp, providerAccent.copy(alpha = 0.28f))
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(providerAccent)
+                    )
+                    Text(
+                        text = modelLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.94f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
             if (effectiveSupportsThinking && message.thinkingLevel.isNotBlank() && message.thinkingLevel != "off") {
                 val tier = ThinkingLevelOption.fromKey(message.thinkingLevel)
                 Text(
-                    text = "· ${tier.shortLabel}",
+                    text = tier.shortLabel,
                     style = MaterialTheme.typography.labelSmall,
-                    color = onyxColors.thinkingAccent.copy(alpha = 0.85f)
+                    color = onyxColors.thinkingAccent.copy(alpha = 0.88f)
                 )
             }
+            Spacer(modifier = Modifier.weight(1f))
             if (isGenerating) {
                 CircularProgressIndicator(
                     strokeWidth = 1.6.dp,
                     color = providerAccent,
                     modifier = Modifier.size(12.dp)
                 )
-            } else if (message.durationMs > 0L) {
-                Text(
-                    text = String.format(Locale.US, "%.1fs", message.durationMs / 1000f),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
-                )
+            } else {
+                val metaParts = buildList {
+                    if (responseWords > 0) add("$responseWords w")
+                    if (message.durationMs > 0L) add(String.format(Locale.US, "%.1fs", message.durationMs / 1000f))
+                }
+                if (metaParts.isNotEmpty()) {
+                    Text(
+                        text = metaParts.joinToString(" · "),
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.56f)
+                    )
+                }
             }
         }
 
@@ -500,7 +525,9 @@ fun AssistantMessageItem(
                 isStreaming = isGenerating,
                 onViewCode = onViewCode,
                 onDownloadCode = onDownloadCode,
-                onLongPressLink = onLongPressLink
+                onLongPressLink = onLongPressLink,
+                onTapFootnote = onTapFootnote,
+                onTapAbbreviation = onTapAbbreviation
             )
         } else if (effectiveAnswer.isNotBlank()) {
             val immediateDoc = remember(effectiveAnswer) {
@@ -511,7 +538,9 @@ fun AssistantMessageItem(
                 isStreaming = isGenerating,
                 onViewCode = onViewCode,
                 onDownloadCode = onDownloadCode,
-                onLongPressLink = onLongPressLink
+                onLongPressLink = onLongPressLink,
+                onTapFootnote = onTapFootnote,
+                onTapAbbreviation = onTapAbbreviation
             )
         }
 
@@ -649,6 +678,20 @@ fun AssistantMessageItem(
                 }
 
                 if (effectiveAnswer.isNotBlank()) {
+                    IconButton(
+                        onClick = { onSelectText(effectiveAnswer) },
+                        modifier = Modifier
+                            .size(44.dp)
+                            .testTag("select_words_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.TextFields,
+                            contentDescription = "Select or copy individual words",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+
                     IconButton(
                         onClick = { onShareText(effectiveAnswer) },
                         modifier = Modifier

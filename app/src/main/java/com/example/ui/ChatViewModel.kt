@@ -317,6 +317,16 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             _snackbarEvents.tryEmit("Add your ${currentSettings.effectiveProvider.label} API key first")
             return
         }
+        val historyAttachments = existingThreadAttachments()
+        val missingMedia = MediaRequirementValidator.missingMediaMessage(
+            task = currentSettings.effectiveTask,
+            pendingAttachments = emptyList(),
+            historicalAttachments = historyAttachments
+        )
+        if (missingMedia != null) {
+            _snackbarEvents.tryEmit(missingMedia)
+            return
+        }
         coordinator.editAndResendMessage(
             threadId = _activeThreadId.value,
             userMessageId = userMessageId,
@@ -369,14 +379,41 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun regenerateMessage(messageId: String) {
+        val currentSettings = settings.value
+        if (!apiKeys.value.isConfigured(currentSettings.effectiveProvider)) {
+            _snackbarEvents.tryEmit("Add your ${currentSettings.effectiveProvider.label} API key first")
+            return
+        }
+        val missingMedia = MediaRequirementValidator.missingMediaMessage(
+            task = currentSettings.effectiveTask,
+            pendingAttachments = emptyList(),
+            historicalAttachments = existingThreadAttachments()
+        )
+        if (missingMedia != null) {
+            _snackbarEvents.tryEmit(missingMedia)
+            return
+        }
         coordinator.regenerateMessage(
             threadId = _activeThreadId.value,
             targetAssistantMessageId = messageId,
-            settings = settings.value
+            settings = currentSettings
         )
     }
 
     fun retryWithModel(messageId: String, model: AiModelOption) {
+        if (!apiKeys.value.isConfigured(model.provider)) {
+            _snackbarEvents.tryEmit("Add your ${model.provider.label} API key first")
+            return
+        }
+        val missingMedia = MediaRequirementValidator.missingMediaMessage(
+            task = model.task,
+            pendingAttachments = emptyList(),
+            historicalAttachments = existingThreadAttachments()
+        )
+        if (missingMedia != null) {
+            _snackbarEvents.tryEmit(missingMedia)
+            return
+        }
         viewModelScope.launch {
             settingsRepository.updateModel(model)
             val clamped = model.clampThinking(settings.value.thinkingLevel)
@@ -392,6 +429,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
     }
+
+    private fun existingThreadAttachments(): List<AttachmentItem> =
+        messages.value.flatMap { msg ->
+            AttachmentJsonCodec.decode(msg.attachmentsJson)
+                .filter { File(it.localFilePath).exists() }
+        }
 
     fun cancelGeneration() {
         coordinator.cancelGeneration(_activeThreadId.value)

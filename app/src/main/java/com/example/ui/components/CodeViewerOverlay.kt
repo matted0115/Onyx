@@ -21,6 +21,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.DisableSelection
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.Check
@@ -252,54 +254,60 @@ fun CodeViewerOverlay(
 
         HorizontalDivider(color = onyxColors.hairlineSubtle, thickness = 1.dp)
 
-        // Virtualized line-by-line code canvas (handles 5,000+ lines at 120fps without freezes)
-        LazyColumn(
+        // Virtualized line-by-line code canvas with native single-word selection (line numbers excluded)
+        SelectionContainer(
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f),
-            contentPadding = PaddingValues(vertical = 12.dp)
+                .weight(1f)
         ) {
-            itemsIndexed(
-                items = lines,
-                key = { idx, _ -> idx }
-            ) { index, rawLine ->
-                val highlighted = remember(rawLine, onyxColors) {
-                    highlightSyntaxLine(rawLine, onyxColors)
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 1.dp),
-                    verticalAlignment = Alignment.Top
-                ) {
-                    Text(
-                        text = "${index + 1}",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontFamily = JetBrainsMonoFamily,
-                            fontSize = 11.5.sp,
-                            lineHeight = 19.sp
-                        ),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.42f),
-                        textAlign = TextAlign.End,
-                        modifier = Modifier.width(gutterWidth)
-                    )
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Box(
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(vertical = 12.dp)
+            ) {
+                itemsIndexed(
+                    items = lines,
+                    key = { idx, _ -> idx }
+                ) { index, rawLine ->
+                    val highlighted = remember(rawLine, block.language, onyxColors) {
+                        highlightSyntaxLine(rawLine, onyxColors, block.language)
+                    }
+                    Row(
                         modifier = Modifier
-                            .weight(1f)
-                            .then(
-                                if (softWrap) Modifier else Modifier.horizontalScroll(sharedHScroll)
-                            )
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 1.dp),
+                        verticalAlignment = Alignment.Top
                     ) {
-                        Text(
-                            text = highlighted,
-                            softWrap = softWrap,
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                fontFamily = JetBrainsMonoFamily,
-                                fontSize = 12.5.sp,
-                                lineHeight = 19.sp
+                        DisableSelection {
+                            Text(
+                                text = "${index + 1}",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = JetBrainsMonoFamily,
+                                    fontSize = 11.5.sp,
+                                    lineHeight = 19.sp
+                                ),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.42f),
+                                textAlign = TextAlign.End,
+                                modifier = Modifier.width(gutterWidth)
                             )
-                        )
+                            Spacer(modifier = Modifier.width(12.dp))
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .then(
+                                    if (softWrap) Modifier else Modifier.horizontalScroll(sharedHScroll)
+                                )
+                        ) {
+                            Text(
+                                text = highlighted,
+                                softWrap = softWrap,
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontFamily = JetBrainsMonoFamily,
+                                    fontSize = 12.5.sp,
+                                    lineHeight = 19.sp
+                                )
+                            )
+                        }
                     }
                 }
             }

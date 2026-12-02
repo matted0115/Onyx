@@ -18,9 +18,14 @@ import com.example.data.model.ThinkingLevelOption
 import com.example.data.model.TtsLanguageMode
 import com.example.data.preferences.ApiKeysConfig
 import com.example.ui.markdown.CalloutKind
+import com.example.ui.markdown.ChartKind
+import com.example.ui.markdown.DiagramKind
+import com.example.ui.markdown.ListItemKind
 import com.example.ui.markdown.MarkdownBlock
+import com.example.ui.markdown.MarkdownEmojiAndHtml
 import com.example.ui.markdown.TableAlignment
 import com.example.ui.markdown.formatMathExpression
+import com.example.ui.markdown.formatTableAsCsv
 import com.example.ui.markdown.formatTableAsMarkdown
 import com.example.ui.markdown.isSafeWebUrl
 import com.example.ui.markdown.parseMarkdownBlocks
@@ -280,11 +285,14 @@ class ExampleUnitTest {
         assertTrue(formatted.contains("1/2"))
         assertTrue(formatted.contains("α"))
 
-        val list = blocks[2] as MarkdownBlock.BulletList
+        val list = blocks[2] as MarkdownBlock.ListBlock
         assertEquals(3, list.items.size)
         assertEquals(true, list.items[0].checked)
+        assertEquals(ListItemKind.TASK_CHECKED, list.items[0].kind)
         assertEquals(false, list.items[1].checked)
+        assertEquals(ListItemKind.TASK_UNCHECKED, list.items[1].kind)
         assertNull(list.items[2].checked)
+        assertEquals(ListItemKind.BULLET, list.items[2].kind)
         assertEquals(1, list.items[2].indentLevel)
 
         val table = blocks[3] as MarkdownBlock.Table
@@ -345,5 +353,169 @@ class ExampleUnitTest {
         assertEquals("kotlin", codeBlock.language)
         assertEquals("Demo.kt", codeBlock.suggestedFileName)
         assertEquals(2, codeBlock.lineCount)
+    }
+
+    @Test
+    fun markdownParsesMixedNestedListsWithContinuationsAndInProgressTasks() {
+        val md = """
+            - Parent item
+              continued on second line
+              1. Ordered child one
+              2. Ordered child two
+                  - [x] Deep completed task
+                  - [-] Deep in-progress task
+                  - [ ] Deep pending task
+            - Second root
+        """.trimIndent()
+
+        val blocks = parseMarkdownBlocks(md)
+        assertEquals(1, blocks.size)
+        val list = blocks[0] as MarkdownBlock.ListBlock
+        assertEquals(7, list.items.size)
+
+        assertEquals(0, list.items[0].indentLevel)
+        assertTrue(list.items[0].text.contains("continued on second line"))
+        assertEquals(ListItemKind.BULLET, list.items[0].kind)
+
+        assertEquals(1, list.items[1].indentLevel)
+        assertEquals(ListItemKind.ORDERED, list.items[1].kind)
+        assertEquals(1, list.items[1].number)
+
+        assertEquals(1, list.items[2].indentLevel)
+        assertEquals(2, list.items[2].number)
+
+        assertEquals(2, list.items[3].indentLevel)
+        assertEquals(ListItemKind.TASK_CHECKED, list.items[3].kind)
+
+        assertEquals(2, list.items[4].indentLevel)
+        assertEquals(ListItemKind.TASK_IN_PROGRESS, list.items[4].kind)
+
+        assertEquals(2, list.items[5].indentLevel)
+        assertEquals(ListItemKind.TASK_UNCHECKED, list.items[5].kind)
+
+        assertEquals(0, list.items[6].indentLevel)
+    }
+
+    @Test
+    fun markdownParsesComplexBorderlessTablesEscapedPipesInlineCodeAndCsv() {
+        val md = """
+            Feature | Syntax | Notes
+            :--- | :---: | ---:
+            Bitwise OR | `a | b` | Escaped \| pipe<br>Line 2
+            Comma,Cell | "Quoted" | OK
+        """.trimIndent()
+
+        val blocks = parseMarkdownBlocks(md)
+        assertEquals(1, blocks.size)
+        val table = blocks[0] as MarkdownBlock.Table
+        assertEquals(listOf("Feature", "Syntax", "Notes"), table.headers)
+        assertEquals(listOf(TableAlignment.START, TableAlignment.CENTER, TableAlignment.END), table.alignments)
+        assertEquals(2, table.rows.size)
+        assertEquals("`a | b`", table.rows[0][1])
+        assertTrue(table.rows[0][2].contains("| pipe\nLine 2"))
+
+        val csv = formatTableAsCsv(table.headers, table.rows)
+        assertTrue(csv.contains("\"Comma,Cell\""))
+        assertTrue(csv.contains("\"\"\"Quoted\"\"\""))
+    }
+
+    @Test
+    fun markdownParsesDefinitionListsAbbreviationsFootnotesAndCodeFences() {
+        val md = """
+            Onyx uses an API[^1] for streaming.
+
+            *[API]: Application Programming Interface
+
+            Kotlin
+            : A concise, null-safe JVM and Android language.
+            : Runs natively with Jetpack Compose.
+
+            ~~~~python
+            def greet():
+                return "```nested```"
+            ~~~~
+
+            [^1]: Supports SSE streaming
+              across multiple providers.
+        """.trimIndent()
+
+        val doc = parseMarkdownDocument(md)
+        assertEquals("Application Programming Interface", doc.abbreviations["API"])
+        assertEquals(1, doc.footnotes.size)
+        assertEquals("1", doc.footnotes[0].id)
+        assertTrue(doc.footnotes[0].text.contains("multiple providers"))
+
+        val defList = doc.blocks.filterIsInstance<MarkdownBlock.DefinitionList>().firstOrNull()
+        assertNotNull(defList)
+        assertEquals("Kotlin", defList!!.entries[0].term)
+        assertEquals(2, defList.entries[0].definitions.size)
+
+        val code = doc.blocks.filterIsInstance<MarkdownBlock.CodeBlock>().firstOrNull()
+        assertNotNull(code)
+        assertEquals("python", code!!.language)
+        assertTrue(code.code.contains("```nested```"))
+    }
+
+    @Test
+    fun markdownParsesVisualEnginesDiffDiagramChartDetailsAndSafeImages() {
+        val md = """
+            ```diff
+            - val old = 1
+            + val updated = 2
+            ```
+
+            ```mermaid
+            graph LR
+              Client[Android App] --> API[Cloudflare]
+              API --> Model[Llama 3.3]
+            ```
+
+            ```mermaid
+            pie title Usage Share
+              "Chat" : 65
+              "Code" : 35
+            ```
+
+            ```chart
+            {"type":"bar","title":"Latency","items":[{"label":"Flash","value":0.8},{"label":"Pro","value":2.1}]}
+            ```
+
+            <details>
+            <summary>Advanced diagnostics</summary>
+            All systems operational :rocket: &mdash; 100% ready!
+            </details>
+
+            ![Architecture Diagram](https://example.com/arch.png)
+            ![Blocked](javascript:alert(1))
+        """.trimIndent()
+
+        val blocks = parseMarkdownBlocks(md)
+        assertTrue(blocks.any { it is MarkdownBlock.DiffBlock })
+
+        val diagram = blocks.filterIsInstance<MarkdownBlock.DiagramBlock>().firstOrNull()
+        assertNotNull(diagram)
+        assertEquals(DiagramKind.FLOWCHART, diagram!!.diagram.kind)
+        assertEquals(2, diagram.diagram.edges.size)
+
+        val charts = blocks.filterIsInstance<MarkdownBlock.ChartBlock>()
+        assertEquals(2, charts.size)
+        assertEquals(ChartKind.PIE, charts[0].chart.kind)
+        assertEquals("Usage Share", charts[0].chart.title)
+        assertEquals(ChartKind.BAR, charts[1].chart.kind)
+        assertEquals("Latency", charts[1].chart.title)
+
+        val details = blocks.filterIsInstance<MarkdownBlock.DetailsBlock>().firstOrNull()
+        assertNotNull(details)
+        assertEquals("Advanced diagnostics", details!!.summary)
+
+        val images = blocks.filterIsInstance<MarkdownBlock.ImageBlock>()
+        assertEquals(1, images.size)
+        assertEquals("https://example.com/arch.png", images[0].url)
+
+        // Emoji shortcodes, HTML entities, and inline hex color parsing
+        assertEquals("Ready 🚀 ✅", MarkdownEmojiAndHtml.replaceEmojiShortcodes("Ready :rocket: :white_check_mark:"))
+        assertEquals("A & B — C → D", MarkdownEmojiAndHtml.decodeHtmlEntities("A &amp; B &mdash; C &rarr; D"))
+        assertNotNull(MarkdownEmojiAndHtml.parseHexColor("#3B82F6"))
+        assertNull(MarkdownEmojiAndHtml.parseHexColor("#XYZ"))
     }
 }
