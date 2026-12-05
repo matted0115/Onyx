@@ -16,6 +16,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -34,6 +35,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
@@ -58,9 +60,15 @@ fun OnyxTopBar(
 ) {
     val onyxColors = LocalOnyxColors.current
     val providerColor = onyxColors.providerAccent(settings.effectiveProvider)
-    val activeKeyReady = apiKeys.isConfigured(settings.effectiveProvider)
+    val activeCustom = settings.activeCustomModel
+    val activeKeyReady = if (activeCustom != null) {
+        apiKeys.isCustomModelConfigured(activeCustom)
+    } else {
+        apiKeys.isConfigured(settings.effectiveProvider)
+    }
     val hasCustomControls = settings.hasCustomSystemControls
-    val baseName = if (settings.activeCustomCloudflareModel == null && settings.model == AiModelOption.CUSTOM_OPENAI) {
+    val searchGrounded = settings.googleSearchGroundingEnabled && settings.effectiveSupportsSearchGrounding
+    val baseName = if (activeCustom == null && settings.model == AiModelOption.CUSTOM_OPENAI) {
         apiKeys.customModelId.substringAfterLast('/').ifBlank { settings.effectiveShortName }
     } else {
         settings.effectiveShortName
@@ -74,21 +82,28 @@ fun OnyxTopBar(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.background)
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        MaterialTheme.colorScheme.background,
+                        MaterialTheme.colorScheme.background.copy(alpha = 0.96f)
+                    )
+                )
+            )
             .statusBarsPadding()
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 6.dp, vertical = 6.dp)
+                .padding(horizontal = 4.dp, vertical = 4.dp)
                 .height(54.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             IconButton(
                 onClick = onOpenDrawer,
                 modifier = Modifier
-                    .size(44.dp)
+                    .size(48.dp)
                     .testTag("open_drawer_button")
             ) {
                 Icon(
@@ -107,16 +122,25 @@ fun OnyxTopBar(
                     onClick = onOpenModelPicker,
                     shape = RoundedCornerShape(999.dp),
                     color = MaterialTheme.colorScheme.surfaceContainer,
-                    border = BorderStroke(1.dp, providerColor.copy(alpha = 0.34f)),
+                    border = BorderStroke(
+                        1.dp,
+                        Brush.horizontalGradient(
+                            listOf(
+                                providerColor.copy(alpha = 0.55f),
+                                onyxColors.hairlineStrong.copy(alpha = 0.7f),
+                                providerColor.copy(alpha = 0.35f)
+                            )
+                        )
+                    ),
                     modifier = Modifier
-                        .height(39.dp)
-                        .widthIn(min = 104.dp, max = 220.dp)
+                        .height(40.dp)
+                        .widthIn(min = 96.dp, max = 224.dp)
                         .testTag("model_selector_pill")
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Box(
                             modifier = Modifier
@@ -126,17 +150,25 @@ fun OnyxTopBar(
                         )
                         Text(
                             text = pillLabel,
-                            style = MaterialTheme.typography.labelLarge,
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
                             color = MaterialTheme.colorScheme.onBackground,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false)
                         )
+                        if (searchGrounded) {
+                            Icon(
+                                imageVector = Icons.Outlined.Public,
+                                contentDescription = "Google Search grounding active",
+                                tint = onyxColors.geminiAccent,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
                         Icon(
                             imageVector = Icons.Rounded.KeyboardArrowDown,
                             contentDescription = stringResource(R.string.cd_model_settings),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(17.dp)
+                            modifier = Modifier.size(16.dp)
                         )
                     }
                 }
@@ -150,7 +182,7 @@ fun OnyxTopBar(
                     IconButton(
                         onClick = onToggleSearch,
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(44.dp)
                             .testTag("in_chat_search_button")
                     ) {
                         Icon(
@@ -170,7 +202,7 @@ fun OnyxTopBar(
                     IconButton(
                         onClick = onOpenChatControls,
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(44.dp)
                             .testTag("chat_controls_button")
                     ) {
                         Icon(
@@ -188,7 +220,7 @@ fun OnyxTopBar(
                         Box(
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
-                                .padding(top = 8.dp, end = 8.dp)
+                                .padding(top = 9.dp, end = 9.dp)
                                 .size(6.dp)
                                 .clip(CircleShape)
                                 .background(MaterialTheme.colorScheme.primary)
@@ -200,7 +232,7 @@ fun OnyxTopBar(
                     IconButton(
                         onClick = onOpenApiKeys,
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(44.dp)
                             .testTag("api_keys_button")
                     ) {
                         Icon(
@@ -211,13 +243,13 @@ fun OnyxTopBar(
                             } else {
                                 onyxColors.thinkingAccent
                             },
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(19.dp)
                         )
                     }
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .padding(top = 8.dp, end = 8.dp)
+                            .padding(top = 9.dp, end = 9.dp)
                             .size(6.dp)
                             .clip(CircleShape)
                             .background(
@@ -226,25 +258,24 @@ fun OnyxTopBar(
                     )
                 }
 
-                // Prominent top-right New Chat button (sculpted surface + custom compose-plus icon)
                 IconButton(
                     onClick = onNewChat,
                     modifier = Modifier
-                        .size(46.dp)
+                        .size(48.dp)
                         .testTag("new_chat_button")
                 ) {
                     Surface(
                         shape = RoundedCornerShape(13.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
                         border = BorderStroke(1.dp, onyxColors.hairlineStrong),
-                        modifier = Modifier.size(37.dp)
+                        modifier = Modifier.size(36.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 painter = painterResource(id = R.drawable.ic_new_chat),
                                 contentDescription = stringResource(R.string.cd_new_chat),
                                 tint = MaterialTheme.colorScheme.onBackground,
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(19.dp)
                             )
                         }
                     }
@@ -259,7 +290,7 @@ fun OnyxTopBar(
                     Brush.horizontalGradient(
                         listOf(
                             Color.Transparent,
-                            providerColor.copy(alpha = 0.28f),
+                            providerColor.copy(alpha = 0.34f),
                             onyxColors.hairlineSubtle,
                             Color.Transparent
                         )

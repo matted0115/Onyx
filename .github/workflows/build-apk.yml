@@ -265,6 +265,10 @@ jobs:
             echo "HAS_RELEASE_KEYSTORE=false" >> "$GITHUB_ENV"
           fi
 
+      - name: Run Unit & Robolectric Tests
+        run: |
+          gradle :app:testDebugUnitTest --no-daemon --no-configuration-cache
+
       - name: Build Debug APK (Consistent Keystore Signature)
         env:
           GITHUB_RUN_NUMBER: ${{ github.run_number }}
@@ -284,7 +288,7 @@ jobs:
       - name: Collect Versioned APKs
         run: |
           mkdir -p dist-apks
-          VERSION_TAG="v11.0.${GITHUB_RUN_NUMBER}"
+          VERSION_TAG="v12.0.${GITHUB_RUN_NUMBER}"
           echo "VERSION_TAG=${VERSION_TAG}" >> "$GITHUB_ENV"
 
           if [ -f app/build/outputs/apk/debug/app-debug.apk ]; then
@@ -300,7 +304,7 @@ jobs:
       - name: Upload APK Artifacts
         uses: actions/upload-artifact@v6
         with:
-          name: Onyx-APK-v11.0.${{ github.run_number }}
+          name: Onyx-APK-v12.0.${{ github.run_number }}
           path: dist-apks/*.apk
           retention-days: 30
 
@@ -311,11 +315,11 @@ jobs:
           RELEASE_NOTES="Automated Android 15+ (\`arm64-v8a\`) build for commit \`${GITHUB_SHA::7}\`.
 
           - **Version:** \`${VERSION_TAG}\`
-          - **Battery-Smart Adaptive Foreground/Background Engine:** Zero foreground service overhead while active; seamlessly promotes active replies to a \`dataSync\` foreground service (with an inline Stop action & completion alert) only when you leave the app; throttles background UI updates by 8x and immediately evicts idle HTTP sockets when sleeping.
-          - **New Native Visual Engines (Zero WebView):** Interactive collapsible **JSON Tree Inspector** (\`json\`/\`jsonc\` with Tree/Raw toggle & 1-tap value copy), smooth Canvas **Line & Area Sparkline Charts** (\`xychart-beta\` & \`chart\` JSON with Min/Avg/Max strip), **Mermaid Timeline & Gantt Roadmaps**, and expanded **LaTeX Math** (matrices, calculus, sets).
-          - **Advanced Chat Controls, In-Chat Search & Markdown Export:** 6 built-in Personas + custom System Instructions + Temperature slider wired into Gemini, Sarvam, Cloudflare, and Custom endpoints; instant **In-Chat Search** with match jumping & highlight; and 1-tap full conversation export to \`Downloads/Onyx/*.md\` or Share Sheet.
-          - **120fps Scroll Engine & Bug Fixes:** Added process-wide \`MarkdownDocumentCache\` LRU for zero-jank scrolling, fixed \`<think>\` tag splitting on Custom OpenAI-compatible endpoints, and refined responsive top-bar & composer controls.
-          - **Bring Your Own Keys (BYOK) & In-Place Updates:** Encrypted on-device with Android Keystore and signed with the persistent keystore for \`com.aistudio.onyxchat.vkmrqp\`."
+          - **Native Anthropic Claude Engine + 35 Built-in Models:** Full native Anthropic Messages streaming with Extended Thinking and Vision (Claude Opus 4.5, Sonnet 4.5, Haiku 4.5), expanded Gemini 2.5/3.x & Cloudflare Workers AI catalogs, plus Gemini Google Search Grounding with inline citations.
+          - **Multi-Source Custom Model Registry:** Add unlimited custom models from 15+ providers (OpenRouter, OpenAI, Anthropic, Gemini, Groq, DeepSeek, xAI Grok, Mistral, Together, Fireworks, Perplexity, Cerebras, Cloudflare, Sarvam, or any HTTPS endpoint) with live \`/models\` discovery, live endpoint latency testing, and per-model encrypted keys.
+          - **New Native Visual Engines (Zero WebView):** Sortable & searchable **CSV/TSV Data Tables**, interactive **Color Palette Swatch Boards**, and **Mermaid State Diagrams**, alongside JSON Tree Inspector, Sparkline Charts, Diff Viewer, and LaTeX Math.
+          - **Super Smooth Android 15 (480 DPI, ARM64-v8a) Overhaul:** Eliminated streaming DB race conditions, offloaded all media/disk I/O off the Main thread, added live TTFB & tok/s streaming telemetry, reactive 12-bar voice recording waveform, \`top_p\` / \`max_output_tokens\` controls, and prompt templates.
+          - **Seamless In-Place Updates:** Signed with the deterministic persistent keystore for \`com.aistudio.onyxchat.vkmrqp\` with monotonic \`versionCode\` and preserved Room v1 schema—install directly over previous Onyx APKs without uninstalling."
 
           if gh release view "$VERSION_TAG" >/dev/null 2>&1; then
             gh release upload "$VERSION_TAG" dist-apks/*.apk --clobber

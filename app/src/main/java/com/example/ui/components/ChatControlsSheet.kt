@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.BatterySaver
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Tune
@@ -44,6 +46,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -60,10 +63,21 @@ import com.example.ui.theme.LocalOnyxColors
 import java.util.Locale
 import kotlin.math.roundToInt
 
+private val MAX_TOKEN_OPTIONS = listOf<Pair<String, Int?>>(
+    "Auto" to null,
+    "2K" to 2_048,
+    "4K" to 4_096,
+    "8K" to 8_192,
+    "16K" to 16_384,
+    "32K" to 32_768
+)
+
 /**
  * Advanced Chat Controls Sheet:
- * - 6 Persona Presets + editable System Instructions (wired into Gemini, Sarvam, Cloudflare & Custom)
- * - Temperature control (Model Default or custom 0.0–1.5 precision/creativity slider)
+ * - 6 Persona Presets + editable System Instructions
+ * - Temperature & Top-P precision/creativity controls
+ * - Max Output Tokens selector
+ * - Google Search Grounding toggle (live web citations on Gemini)
  * - Battery-Smart Background Execution toggle
  * - Full Conversation Export (.md to Downloads/Onyx or Share Sheet)
  */
@@ -76,6 +90,9 @@ fun ChatControlsSheet(
         personaId: String,
         systemPrompt: String,
         temperature: Float?,
+        topP: Float?,
+        maxOutputTokens: Int?,
+        googleSearchGroundingEnabled: Boolean,
         backgroundContinuationEnabled: Boolean
     ) -> Unit,
     onExportMarkdown: () -> Unit,
@@ -88,7 +105,13 @@ fun ChatControlsSheet(
     var selectedPersonaId by remember(settings.activePersonaId) { mutableStateOf(settings.activePersonaId) }
     var customSystemPrompt by remember(settings.systemPrompt) { mutableStateOf(settings.systemPrompt) }
     var useCustomTemp by remember(settings.temperature) { mutableStateOf(settings.temperature != null) }
-    var tempValue by remember(settings.temperature) { mutableStateOf(settings.temperature ?: 0.7f) }
+    var tempValue by remember(settings.temperature) { mutableFloatStateOf(settings.temperature ?: 0.7f) }
+    var useCustomTopP by remember(settings.topP) { mutableStateOf(settings.topP != null) }
+    var topPValue by remember(settings.topP) { mutableFloatStateOf(settings.topP ?: 0.9f) }
+    var maxOutputTokens by remember(settings.maxOutputTokens) { mutableStateOf(settings.maxOutputTokens) }
+    var searchGrounding by remember(settings.googleSearchGroundingEnabled) {
+        mutableStateOf(settings.googleSearchGroundingEnabled)
+    }
     var backgroundEnabled by remember(settings.backgroundContinuationEnabled) {
         mutableStateOf(settings.backgroundContinuationEnabled)
     }
@@ -153,7 +176,7 @@ fun ChatControlsSheet(
                             color = MaterialTheme.colorScheme.onBackground
                         )
                         Text(
-                            text = "Personas, instructions, creativity & power",
+                            text = "Personas, sampling, search grounding & export",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -166,6 +189,10 @@ fun ChatControlsSheet(
                         customSystemPrompt = ""
                         useCustomTemp = false
                         tempValue = 0.7f
+                        useCustomTopP = false
+                        topPValue = 0.9f
+                        maxOutputTokens = null
+                        searchGrounding = false
                         backgroundEnabled = true
                     },
                     modifier = Modifier.testTag("reset_chat_controls_button")
@@ -299,7 +326,7 @@ fun ChatControlsSheet(
                 )
             }
 
-            // 3. Temperature / Creativity Control
+            // 3. Sampling Engine: Temperature + Top-P + Max Output Tokens
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -308,8 +335,9 @@ fun ChatControlsSheet(
             ) {
                 Column(
                     modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    // Temperature
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -329,7 +357,7 @@ fun ChatControlsSheet(
                                         else -> "Creative & exploratory"
                                     }
                                 } else {
-                                    "Using each model's recommended default"
+                                    "Model default"
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -338,27 +366,13 @@ fun ChatControlsSheet(
                         Surface(
                             onClick = { useCustomTemp = !useCustomTemp },
                             shape = RoundedCornerShape(999.dp),
-                            color = if (useCustomTemp) {
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainerHigh
-                            },
-                            border = BorderStroke(
-                                1.dp,
-                                if (useCustomTemp) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f) else onyxColors.hairlineSubtle
-                            ),
+                            color = if (useCustomTemp) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceContainerHigh,
+                            border = BorderStroke(1.dp, if (useCustomTemp) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f) else onyxColors.hairlineSubtle),
                             modifier = Modifier.testTag("toggle_custom_temperature")
                         ) {
                             Text(
-                                text = if (useCustomTemp) {
-                                    String.format(Locale.US, "%.1f", tempValue)
-                                } else {
-                                    "Default"
-                                },
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontFamily = JetBrainsMonoFamily,
-                                    fontWeight = FontWeight.SemiBold
-                                ),
+                                text = if (useCustomTemp) String.format(Locale.US, "%.1f", tempValue) else "Default",
+                                style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMonoFamily, fontWeight = FontWeight.SemiBold),
                                 color = if (useCustomTemp) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
                             )
@@ -368,9 +382,7 @@ fun ChatControlsSheet(
                     if (useCustomTemp) {
                         Slider(
                             value = tempValue,
-                            onValueChange = { raw ->
-                                tempValue = ((raw * 10f).roundToInt() / 10f).coerceIn(0f, 1.5f)
-                            },
+                            onValueChange = { raw -> tempValue = ((raw * 10f).roundToInt() / 10f).coerceIn(0f, 1.5f) },
                             valueRange = 0f..1.5f,
                             steps = 14,
                             colors = SliderDefaults.colors(
@@ -378,23 +390,148 @@ fun ChatControlsSheet(
                                 activeTrackColor = MaterialTheme.colorScheme.primary,
                                 inactiveTrackColor = onyxColors.hairlineStrong
                             ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("temperature_slider")
+                            modifier = Modifier.fillMaxWidth().testTag("temperature_slider")
+                        )
+                    }
+
+                    HorizontalDivider(color = onyxColors.hairlineSubtle)
+
+                    // Top-P
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Top-P (Nucleus Sampling)",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                            Text(
+                                text = if (useCustomTopP) "Restricts token probability mass" else "Model default",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Surface(
+                            onClick = { useCustomTopP = !useCustomTopP },
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (useCustomTopP) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceContainerHigh,
+                            border = BorderStroke(1.dp, if (useCustomTopP) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f) else onyxColors.hairlineSubtle),
+                            modifier = Modifier.testTag("toggle_custom_top_p")
+                        ) {
+                            Text(
+                                text = if (useCustomTopP) String.format(Locale.US, "%.2f", topPValue) else "Default",
+                                style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMonoFamily, fontWeight = FontWeight.SemiBold),
+                                color = if (useCustomTopP) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
+
+                    if (useCustomTopP) {
+                        Slider(
+                            value = topPValue,
+                            onValueChange = { raw -> topPValue = ((raw * 20f).roundToInt() / 20f).coerceIn(0.1f, 1.0f) },
+                            valueRange = 0.1f..1.0f,
+                            steps = 17,
+                            colors = SliderDefaults.colors(
+                                thumbColor = MaterialTheme.colorScheme.primary,
+                                activeTrackColor = MaterialTheme.colorScheme.primary,
+                                inactiveTrackColor = onyxColors.hairlineStrong
+                            ),
+                            modifier = Modifier.fillMaxWidth().testTag("top_p_slider")
+                        )
+                    }
+
+                    HorizontalDivider(color = onyxColors.hairlineSubtle)
+
+                    // Max Output Tokens
+                    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                        Text(
+                            text = "Max Output Length",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onBackground
                         )
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Text("0.0 Precise", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text("0.7 Balanced", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text("1.5 Creative", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            MAX_TOKEN_OPTIONS.forEach { (label, tokens) ->
+                                val active = maxOutputTokens == tokens
+                                Surface(
+                                    onClick = { maxOutputTokens = tokens },
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.6f) else onyxColors.hairlineSubtle
+                                    )
+                                ) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMonoFamily),
+                                        color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
             }
 
-            // 4. Battery-Smart Background Execution Toggle
+            // 4. Google Search Grounding (Gemini Live Web)
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(
+                    1.dp,
+                    if (searchGrounding) onyxColors.geminiAccent.copy(alpha = 0.45f) else onyxColors.hairlineSubtle
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Public,
+                        contentDescription = null,
+                        tint = onyxColors.geminiAccent,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Google Search Grounding",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                        Text(
+                            text = "Grounds Gemini responses with live web search results and clickable source citations.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = searchGrounding,
+                        onCheckedChange = { searchGrounding = it },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = MaterialTheme.colorScheme.background,
+                            checkedTrackColor = onyxColors.geminiAccent
+                        ),
+                        modifier = Modifier.testTag("search_grounding_switch")
+                    )
+                }
+            }
+
+            // 5. Battery-Smart Background Execution Toggle
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -438,7 +575,7 @@ fun ChatControlsSheet(
                 }
             }
 
-            // 5. Export Full Conversation as Markdown
+            // 6. Export Full Conversation as Markdown
             if (hasMessages) {
                 HorizontalDivider(color = onyxColors.hairlineSubtle)
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -460,14 +597,10 @@ fun ChatControlsSheet(
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(46.dp)
+                                .height(48.dp)
                                 .testTag("export_markdown_button")
                         ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Download,
-                                contentDescription = null,
-                                modifier = Modifier.size(17.dp)
-                            )
+                            Icon(imageVector = Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(17.dp))
                             Spacer(modifier = Modifier.size(6.dp))
                             Text("Save .md", style = MaterialTheme.typography.labelLarge)
                         }
@@ -481,14 +614,10 @@ fun ChatControlsSheet(
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(46.dp)
+                                .height(48.dp)
                                 .testTag("share_transcript_button")
                         ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Share,
-                                contentDescription = null,
-                                modifier = Modifier.size(17.dp)
-                            )
+                            Icon(imageVector = Icons.Outlined.Share, contentDescription = null, modifier = Modifier.size(17.dp))
                             Spacer(modifier = Modifier.size(6.dp))
                             Text("Share", style = MaterialTheme.typography.labelLarge)
                         }
@@ -502,6 +631,9 @@ fun ChatControlsSheet(
                         selectedPersonaId,
                         customSystemPrompt.trim(),
                         if (useCustomTemp) tempValue else null,
+                        if (useCustomTopP) topPValue else null,
+                        maxOutputTokens,
+                        searchGrounding,
                         backgroundEnabled
                     )
                     onDismiss()

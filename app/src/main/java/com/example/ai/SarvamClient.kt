@@ -1,6 +1,7 @@
 package com.example.ai
 
 import android.util.Base64
+import com.example.ai.OnyxHttpClient.executeCancellable
 import com.example.data.model.ThinkingLevelOption
 import com.example.data.model.TtsLanguageMode
 import kotlinx.coroutines.Dispatchers
@@ -37,12 +38,18 @@ object SarvamClient {
         thinkingLevel: ThinkingLevelOption,
         sessionAffinity: String,
         temperature: Float? = null,
+        topP: Float? = null,
+        maxOutputTokens: Int? = null,
         onDelta: (thoughtChunk: String, answerChunk: String) -> Unit
     ) = withContext(Dispatchers.IO) {
         val cleanKey = requireSarvamKey(apiKey)
-
-        // Verified Sarvam reasoning_effort: null disables reasoning ("Off"), or "low"/"medium"/"high"
         val effort = thinkingLevel.apiValue?.takeIf { it in setOf("low", "medium", "high") }
+
+        var emittedAny = false
+        val trackingDelta: (String, String) -> Unit = { t, a ->
+            if (t.isNotEmpty() || a.isNotEmpty()) emittedAny = true
+            onDelta(t, a)
+        }
 
         try {
             executeStreamRequest(
@@ -53,12 +60,16 @@ object SarvamClient {
                 includeNullEffort = thinkingLevel == ThinkingLevelOption.OFF,
                 sessionAffinity = sessionAffinity,
                 temperature = temperature,
-                onDelta = onDelta
+                topP = topP,
+                maxOutputTokens = maxOutputTokens,
+                onDelta = trackingDelta
             )
         } catch (e: ProviderHttpException) {
-            if (e.code == 400 && (
+            if (!emittedAny && e.code == 400 && (
                     e.message.orEmpty().contains("reasoning", ignoreCase = true) ||
-                        e.message.orEmpty().contains("temperature", ignoreCase = true)
+                        e.message.orEmpty().contains("temperature", ignoreCase = true) ||
+                        e.message.orEmpty().contains("top_p", ignoreCase = true) ||
+                        e.message.orEmpty().contains("max_tokens", ignoreCase = true)
                     )
             ) {
                 executeStreamRequest(
@@ -69,7 +80,9 @@ object SarvamClient {
                     includeNullEffort = false,
                     sessionAffinity = sessionAffinity,
                     temperature = null,
-                    onDelta = onDelta
+                    topP = null,
+                    maxOutputTokens = null,
+                    onDelta = trackingDelta
                 )
             } else {
                 throw e
@@ -116,7 +129,7 @@ object SarvamClient {
         }
     }
 
-    private fun executeTtsRequest(
+    private suspend fun executeTtsRequest(
         apiKey: String,
         modelId: String,
         text: String,
@@ -139,29 +152,24 @@ object SarvamClient {
             .post(payload.toString().toRequestBody(JSON_MEDIA))
             .build()
 
-        val call = OnyxHttpClient.shared.newCall(request)
-        try {
-            call.execute().use { response ->
-                val raw = response.body?.string().orEmpty()
-                if (!response.isSuccessful) {
-                    throw ProviderHttpException(response.code, parseErrorMessage(raw, response.code))
-                }
-                val root = JSONObject(raw)
-                val b64 = root.optJSONArray("audios")?.optString(0).orEmpty()
-                if (b64.isBlank()) {
-                    throw IOException("Sarvam TTS returned empty audio.")
-                }
-                val bytes = Base64.decode(b64, Base64.DEFAULT)
-                return GeneratedMediaResult(
-                    text = "Generated Sarvam speech ($languageCode · $speaker).",
-                    mediaBytes = bytes,
-                    mimeType = "audio/wav",
-                    extension = "wav",
-                    suggestedName = "onyx_sarvam_audio_${System.currentTimeMillis()}.wav"
-                )
+        OnyxHttpClient.shared.newCall(request).executeCancellable().use { response ->
+            val raw = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                throw ProviderHttpException(response.code, parseErrorMessage(raw, response.code))
             }
-        } finally {
-            call.cancel()
+            val root = JSONObject(raw)
+            val b64 = root.optJSONArray("audios")?.optString(0).orEmpty()
+            if (b64.isBlank()) {
+                throw IOException("Sarvam TTS returned empty audio.")
+            }
+            val bytes = Base64.decode(b64, Base64.DEFAULT)
+            return GeneratedMediaResult(
+                text = "Generated Sarvam speech ($languageCode · $speaker).",
+                mediaBytes = bytes,
+                mimeType = "audio/wav",
+                extension = "wav",
+                suggestedName = "onyx_sarvam_audio_${System.currentTimeMillis()}.wav"
+            )
         }
     }
 
@@ -173,6 +181,8 @@ object SarvamClient {
         includeNullEffort: Boolean,
         sessionAffinity: String,
         temperature: Float?,
+        topP: Float?,
+        maxOutputTokens: Int?,
         onDelta: (thoughtChunk: String, answerChunk: String) -> Unit
     ) {
         val msgArray = JSONArray().apply {
@@ -190,9 +200,9 @@ object SarvamClient {
             put("model", modelId)
             put("messages", msgArray)
             put("stream", true)
-            if (temperature != null) {
-                put("temperature", temperature.toDouble())
-            }
+            if (temperature != null) put("temperature", temperature.toDouble())
+            if (topP != null) put("top_p", topP.toDouble())
+            if (maxOutputTokens != null) put("max_tokens", maxOutputTokens)
             if (reasoningEffort != null) {
                 put("reasoning_effort", reasoningEffort)
             } else if (includeNullEffort) {
@@ -209,49 +219,44 @@ object SarvamClient {
             .post(payload.toString().toRequestBody(JSON_MEDIA))
             .build()
 
-        val call = OnyxHttpClient.shared.newCall(request)
-        try {
-            call.execute().use { response ->
-                val body = response.body
-                if (!response.isSuccessful) {
-                    val rawError = body?.string().orEmpty()
-                    throw ProviderHttpException(response.code, parseErrorMessage(rawError, response.code))
+        OnyxHttpClient.shared.newCall(request).executeCancellable().use { response ->
+            val body = response.body
+            if (!response.isSuccessful) {
+                val rawError = body?.string().orEmpty()
+                throw ProviderHttpException(response.code, parseErrorMessage(rawError, response.code))
+            }
+
+            val contentType = response.header("Content-Type").orEmpty()
+            if (contentType.contains("application/json", ignoreCase = true)) {
+                val json = JSONObject(body?.string().orEmpty())
+                val message = json.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")
+                val thought = message?.optNullableString("reasoning_content").orEmpty()
+                val answer = message?.optNullableString("content").orEmpty()
+                if (thought.isNotEmpty() || answer.isNotEmpty()) {
+                    onDelta(thought, answer)
                 }
+                return
+            }
 
-                val contentType = response.header("Content-Type").orEmpty()
-                if (contentType.contains("application/json", ignoreCase = true)) {
-                    val json = JSONObject(body?.string().orEmpty())
-                    val message = json.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")
-                    val thought = message?.optNullableString("reasoning_content").orEmpty()
-                    val answer = message?.optNullableString("content").orEmpty()
-                    if (thought.isNotEmpty() || answer.isNotEmpty()) {
-                        onDelta(thought, answer)
-                    }
-                    return
-                }
+            val source = body?.source() ?: throw IOException("Empty response stream from Sarvam AI.")
+            while (!source.exhausted()) {
+                currentCoroutineContext().ensureActive()
+                val line = source.readUtf8Line() ?: break
+                if (!line.startsWith("data:")) continue
+                val data = line.removePrefix("data:").trim()
+                if (data.isEmpty() || data == "[DONE]") continue
 
-                val source = body?.source() ?: throw IOException("Empty response stream from Sarvam AI.")
-                while (!source.exhausted()) {
-                    currentCoroutineContext().ensureActive()
-                    val line = source.readUtf8Line() ?: break
-                    if (!line.startsWith("data:")) continue
-                    val data = line.removePrefix("data:").trim()
-                    if (data.isEmpty() || data == "[DONE]") continue
+                val chunkJson = runCatching { JSONObject(data) }.getOrNull() ?: continue
+                val choices = chunkJson.optJSONArray("choices") ?: continue
+                if (choices.length() == 0) continue
+                val delta = choices.optJSONObject(0)?.optJSONObject("delta") ?: continue
 
-                    val chunkJson = runCatching { JSONObject(data) }.getOrNull() ?: continue
-                    val choices = chunkJson.optJSONArray("choices") ?: continue
-                    if (choices.length() == 0) continue
-                    val delta = choices.optJSONObject(0)?.optJSONObject("delta") ?: continue
-
-                    val thought = delta.optNullableString("reasoning_content")
-                    val answer = delta.optNullableString("content")
-                    if (thought.isNotEmpty() || answer.isNotEmpty()) {
-                        onDelta(thought, answer)
-                    }
+                val thought = delta.optNullableString("reasoning_content")
+                val answer = delta.optNullableString("content")
+                if (thought.isNotEmpty() || answer.isNotEmpty()) {
+                    onDelta(thought, answer)
                 }
             }
-        } finally {
-            call.cancel()
         }
     }
 

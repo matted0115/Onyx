@@ -1,6 +1,8 @@
 package com.example.ai
 
 import android.util.Base64
+import com.example.ai.OnyxHttpClient.executeCancellable
+import com.example.data.model.ThinkingLevelOption
 import com.example.data.preferences.ApiKeysConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -14,15 +16,15 @@ import org.json.JSONObject
 import java.io.IOException
 
 data class OpenAiChatMessage(
-    val role: String, // "user" or "assistant"
+    val role: String, // "system", "user", or "assistant"
     val text: String,
     val images: List<GeminiInlineMedia> = emptyList()
 )
 
 /**
- * Universal OpenAI-compatible SSE streaming client (works with OpenAI, OpenRouter, Groq,
- * DeepSeek, Mistral, Together, Fireworks, etc.) using the user's own HTTPS base URL, API key,
- * and model ID.
+ * Universal OpenAI-compatible SSE streaming & model-discovery client.
+ * Works seamlessly with OpenAI, OpenRouter, Groq, DeepSeek, xAI Grok, Mistral,
+ * Together, Fireworks, Perplexity, Cerebras, or any custom public HTTPS gateway.
  */
 object OpenAiCompatClient {
 
@@ -34,6 +36,9 @@ object OpenAiCompatClient {
         modelId: String,
         messages: List<OpenAiChatMessage>,
         temperature: Float? = null,
+        topP: Float? = null,
+        maxOutputTokens: Int? = null,
+        thinkingLevel: ThinkingLevelOption? = null,
         onDelta: (thoughtChunk: String, answerChunk: String) -> Unit
     ) = withContext(Dispatchers.IO) {
         val cleanKey = apiKey.trim()
@@ -42,17 +47,17 @@ object OpenAiCompatClient {
 
         if (cleanKey.isEmpty()) {
             throw MissingApiKeyException(
-                "Custom API key is not set. Tap API Keys to configure your endpoint and key."
+                "API key is not set for this custom model. Add a key in Custom Model settings or API Keys."
             )
         }
         if (!ApiKeysConfig.isValidCustomBaseUrl(cleanBase)) {
             throw IllegalArgumentException(
-                "Custom API Base URL must be a valid public https:// URL."
+                "Endpoint Base URL must be a valid public https:// URL."
             )
         }
         if (cleanModel.isEmpty()) {
             throw IllegalArgumentException(
-                "Custom model ID is empty. Open API Keys to specify a model ID."
+                "Model ID is empty. Open Model Settings to specify a model ID."
             )
         }
 
@@ -62,6 +67,112 @@ object OpenAiCompatClient {
             "$cleanBase/chat/completions"
         }
 
+        val reasoningEffort = thinkingLevel?.apiValue?.takeIf { it in setOf("low", "medium", "high") }
+        var emittedAny = false
+        val trackingDelta: (String, String) -> Unit = { t, a ->
+            if (t.isNotEmpty() || a.isNotEmpty()) emittedAny = true
+            onDelta(t, a)
+        }
+
+        try {
+            executeStreamRequest(
+                endpoint = endpoint,
+                cleanBase = cleanBase,
+                apiKey = cleanKey,
+                modelId = cleanModel,
+                messages = messages,
+                temperature = temperature,
+                topP = topP,
+                maxOutputTokens = maxOutputTokens,
+                reasoningEffort = reasoningEffort,
+                onDelta = trackingDelta
+            )
+        } catch (e: ProviderHttpException) {
+            // Reasoning models (o1/o3/o4-mini) or strict gateways sometimes reject temperature/top_p/reasoning_effort
+            val canRetryClean = !emittedAny && e.code == 400 &&
+                (temperature != null || topP != null || reasoningEffort != null || maxOutputTokens != null)
+            if (canRetryClean) {
+                executeStreamRequest(
+                    endpoint = endpoint,
+                    cleanBase = cleanBase,
+                    apiKey = cleanKey,
+                    modelId = cleanModel,
+                    messages = messages,
+                    temperature = null,
+                    topP = null,
+                    maxOutputTokens = null,
+                    reasoningEffort = null,
+                    onDelta = trackingDelta
+                )
+            } else {
+                throw e
+            }
+        }
+    }
+
+    /**
+     * Queries `GET {baseUrl}/models` on any OpenAI-compatible provider so users can
+     * browse and add real available models in 1 tap.
+     */
+    suspend fun fetchAvailableModels(
+        baseUrl: String,
+        apiKey: String
+    ): Result<List<String>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cleanBase = baseUrl.trim().trimEnd('/')
+            val cleanKey = apiKey.trim()
+            require(ApiKeysConfig.isValidCustomBaseUrl(cleanBase)) {
+                "Base URL must be a valid public https:// URL."
+            }
+            require(cleanKey.isNotEmpty()) { "Enter an API key first to fetch available models." }
+
+            val modelsUrl = when {
+                cleanBase.endsWith("/models", ignoreCase = true) -> cleanBase
+                cleanBase.endsWith("/chat/completions", ignoreCase = true) ->
+                    cleanBase.removeSuffix("/chat/completions") + "/models"
+                else -> "$cleanBase/models"
+            }
+
+            val req = Request.Builder()
+                .url(modelsUrl)
+                .header("Authorization", "Bearer $cleanKey")
+                .header("Accept", "application/json")
+                .get()
+                .build()
+
+            OnyxHttpClient.shared.newCall(req).executeCancellable().use { response ->
+                val raw = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    throw ProviderHttpException(response.code, parseErrorMessage(raw, response.code))
+                }
+                val root = JSONObject(raw)
+                val arr = root.optJSONArray("data") ?: root.optJSONArray("models")
+                    ?: throw IOException("Provider returned no model list.")
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.optJSONObject(i)
+                        val id = obj?.optString("id")?.trim()
+                            ?.ifBlank { obj.optString("name").trim() }
+                            ?: arr.optString(i, "").trim()
+                        if (id.isNotBlank()) add(id)
+                    }
+                }.distinct().sorted()
+            }
+        }
+    }
+
+    private suspend fun executeStreamRequest(
+        endpoint: String,
+        cleanBase: String,
+        apiKey: String,
+        modelId: String,
+        messages: List<OpenAiChatMessage>,
+        temperature: Float?,
+        topP: Float?,
+        maxOutputTokens: Int?,
+        reasoningEffort: String?,
+        onDelta: (thoughtChunk: String, answerChunk: String) -> Unit
+    ) {
         val msgArray = JSONArray().apply {
             messages.forEach { msg ->
                 val obj = JSONObject().put("role", msg.role)
@@ -92,20 +203,25 @@ object OpenAiCompatClient {
         }
 
         val payload = JSONObject().apply {
-            put("model", cleanModel)
+            put("model", modelId)
             put("messages", msgArray)
             put("stream", true)
-            if (temperature != null) {
-                put("temperature", temperature.toDouble())
-            }
+            if (temperature != null) put("temperature", temperature.toDouble())
+            if (topP != null) put("top_p", topP.toDouble())
+            if (maxOutputTokens != null) put("max_tokens", maxOutputTokens)
+            if (reasoningEffort != null) put("reasoning_effort", reasoningEffort)
         }
 
-        val request = Request.Builder()
+        val reqBuilder = Request.Builder()
             .url(endpoint)
-            .header("Authorization", "Bearer $cleanKey")
+            .header("Authorization", "Bearer $apiKey")
             .header("Accept", "text/event-stream")
             .post(payload.toString().toRequestBody(JSON_MEDIA))
-            .build()
+
+        if (cleanBase.contains("openrouter.ai", ignoreCase = true)) {
+            reqBuilder.header("HTTP-Referer", "https://onyx.local")
+            reqBuilder.header("X-Title", "Onyx AI")
+        }
 
         val splitter = ThinkTagStreamSplitter { t, a ->
             if (t.isNotEmpty() || a.isNotEmpty()) onDelta(t, a)
@@ -115,53 +231,50 @@ object OpenAiCompatClient {
             if (rawAnswer.isNotEmpty()) splitter.push(rawAnswer)
         }
 
-        val call = OnyxHttpClient.shared.newCall(request)
-        try {
-            call.execute().use { response ->
-                val body = response.body
-                if (!response.isSuccessful) {
-                    val rawError = body?.string().orEmpty()
-                    throw ProviderHttpException(response.code, parseErrorMessage(rawError, response.code))
+        OnyxHttpClient.shared.newCall(reqBuilder.build()).executeCancellable().use { response ->
+            val body = response.body
+            if (!response.isSuccessful) {
+                val rawError = body?.string().orEmpty()
+                throw ProviderHttpException(response.code, parseErrorMessage(rawError, response.code))
+            }
+
+            val contentType = response.header("Content-Type").orEmpty()
+            if (contentType.contains("application/json", ignoreCase = true)) {
+                val json = JSONObject(body?.string().orEmpty())
+                val message = json.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")
+                val thought = message?.optNullableString("reasoning_content")
+                    ?.ifEmpty { message.optNullableString("reasoning") }
+                    .orEmpty()
+                val answer = message?.optNullableString("content").orEmpty()
+                if (thought.isNotEmpty() || answer.isNotEmpty()) {
+                    routedDelta(thought, answer)
                 }
+                splitter.flush()
+                return
+            }
 
-                val contentType = response.header("Content-Type").orEmpty()
-                if (contentType.contains("application/json", ignoreCase = true)) {
-                    val json = JSONObject(body?.string().orEmpty())
-                    val message = json.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")
-                    val thought = message?.optNullableString("reasoning_content")
-                        ?.ifEmpty { message.optNullableString("reasoning") }
-                        .orEmpty()
-                    val answer = message?.optNullableString("content").orEmpty()
-                    if (thought.isNotEmpty() || answer.isNotEmpty()) {
-                        routedDelta(thought, answer)
-                    }
-                    return@withContext
-                }
+            val source = body?.source() ?: throw IOException("Empty response stream from custom API.")
+            while (!source.exhausted()) {
+                currentCoroutineContext().ensureActive()
+                val line = source.readUtf8Line() ?: break
+                if (!line.startsWith("data:")) continue
+                val data = line.removePrefix("data:").trim()
+                if (data.isEmpty() || data == "[DONE]") continue
 
-                val source = body?.source() ?: throw IOException("Empty response stream from custom API.")
-                while (!source.exhausted()) {
-                    currentCoroutineContext().ensureActive()
-                    val line = source.readUtf8Line() ?: break
-                    if (!line.startsWith("data:")) continue
-                    val data = line.removePrefix("data:").trim()
-                    if (data.isEmpty() || data == "[DONE]") continue
+                val chunkJson = runCatching { JSONObject(data) }.getOrNull() ?: continue
+                val choices = chunkJson.optJSONArray("choices") ?: continue
+                if (choices.length() == 0) continue
+                val delta = choices.optJSONObject(0)?.optJSONObject("delta") ?: continue
 
-                    val chunkJson = runCatching { JSONObject(data) }.getOrNull() ?: continue
-                    val choices = chunkJson.optJSONArray("choices") ?: continue
-                    if (choices.length() == 0) continue
-                    val delta = choices.optJSONObject(0)?.optJSONObject("delta") ?: continue
-
-                    val thought = delta.optNullableString("reasoning_content")
-                        .ifEmpty { delta.optNullableString("reasoning") }
-                    val answer = delta.optNullableString("content")
-                    if (thought.isNotEmpty() || answer.isNotEmpty()) {
-                        routedDelta(thought, answer)
-                    }
+                val thought = delta.optNullableString("reasoning_content")
+                    .ifEmpty { delta.optNullableString("reasoning") }
+                val answer = delta.optNullableString("content")
+                if (thought.isNotEmpty() || answer.isNotEmpty()) {
+                    routedDelta(thought, answer)
                 }
             }
-        } finally {
+            // Only flush buffered tags after clean stream completion (never on error)
             splitter.flush()
-            call.cancel()
         }
     }
 
@@ -179,11 +292,11 @@ object OpenAiCompatClient {
         }.getOrNull()
 
         return when {
-            !extracted.isNullOrBlank() -> "Custom API ($code): $extracted"
-            code == 401 || code == 403 -> "Custom API ($code): Invalid or unauthorized API key."
-            code == 404 -> "Custom API (404): Check your Base URL and Model ID in API Keys."
-            code == 429 -> "Custom API (429): Rate limit reached. Please wait a moment."
-            else -> "Custom API request failed (HTTP $code)."
+            !extracted.isNullOrBlank() -> "API ($code): $extracted"
+            code == 401 || code == 403 -> "API ($code): Invalid or unauthorized API key."
+            code == 404 -> "API (404): Check your Base URL and Model ID."
+            code == 429 -> "API (429): Rate limit reached. Please wait a moment."
+            else -> "API request failed (HTTP $code)."
         }
     }
 }

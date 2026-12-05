@@ -109,8 +109,13 @@ private fun highlightJson(code: String, colors: OnyxExtendedColors): AnnotatedSt
                 pop()
             }
             val token = m.value
-            val isKey = token.startsWith("\"") &&
-                code.drop(m.range.last + 1).trimStart().startsWith(":")
+            val isKey = if (token.startsWith("\"")) {
+                var p = m.range.last + 1
+                while (p < code.length && code[p].isWhitespace()) p++
+                p < code.length && code[p] == ':'
+            } else {
+                false
+            }
             val color = when {
                 isKey -> colors.syntaxType
                 token.startsWith("\"") -> colors.syntaxString

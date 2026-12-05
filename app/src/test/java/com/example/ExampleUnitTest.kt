@@ -1,21 +1,27 @@
 package com.example
 
+import com.example.ai.AnthropicClient
 import com.example.ai.CloudflareAiClient
 import com.example.ai.ThinkTagStreamSplitter
 import com.example.data.export.CodeFileExporter
 import com.example.data.local.ChatMessageEntity
 import com.example.data.media.MediaProcessor
 import com.example.data.model.AiModelOption
+import com.example.data.model.ApiProtocol
 import com.example.data.model.AttachmentItem
 import com.example.data.model.AttachmentType
 import com.example.data.model.ChatSettings
+import com.example.data.model.CustomAiModel
+import com.example.data.model.CustomAiModelCatalog
 import com.example.data.model.CustomCloudflareModel
 import com.example.data.model.CustomCloudflareModelCatalog
+import com.example.data.model.CustomModelSource
 import com.example.data.model.MediaRequirementValidator
 import com.example.data.model.ModelCapability
 import com.example.data.model.ModelProvider
 import com.example.data.model.ModelTask
 import com.example.data.model.PersonaCatalog
+import com.example.data.model.PromptTemplateCatalog
 import com.example.data.model.ThinkingLevelOption
 import com.example.data.model.TtsLanguageMode
 import com.example.data.preferences.ApiKeysConfig
@@ -33,8 +39,11 @@ import com.example.ui.markdown.formatMathExpression
 import com.example.ui.markdown.formatTableAsCsv
 import com.example.ui.markdown.formatTableAsMarkdown
 import com.example.ui.markdown.isSafeWebUrl
+import com.example.ui.markdown.parseColorPalette
+import com.example.ui.markdown.parseCsvTable
 import com.example.ui.markdown.parseMarkdownBlocks
 import com.example.ui.markdown.parseMarkdownDocument
+import com.example.ui.markdown.parseMermaidStateDiagram
 import com.example.ui.markdown.stabilizeStreamingInline
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -90,28 +99,22 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun modelCatalogShipsVerifiedFreeNativeCloudflareModelsAndMigratesLegacyIds() {
-        assertEquals(6, AiModelOption.entries.count { it.provider == ModelProvider.GEMINI })
+    fun modelCatalogShipsExpandedMultiProviderModelsAndMigratesLegacyIds() {
+        assertEquals(9, AiModelOption.entries.count { it.provider == ModelProvider.GEMINI })
+        assertEquals(4, AiModelOption.entries.count { it.provider == ModelProvider.ANTHROPIC })
         assertEquals(3, AiModelOption.entries.count { it.provider == ModelProvider.SARVAM })
-        assertEquals(16, AiModelOption.entries.count { it.provider == ModelProvider.CLOUDFLARE })
+        assertEquals(19, AiModelOption.entries.count { it.provider == ModelProvider.CLOUDFLARE })
         assertEquals(1, AiModelOption.entries.count { it.provider == ModelProvider.CUSTOM })
-        assertEquals(26, AiModelOption.entries.size)
+        assertEquals(36, AiModelOption.entries.size)
 
         val cfModels = AiModelOption.entries.filter { it.provider == ModelProvider.CLOUDFLARE }
         // Every built-in Cloudflare model MUST be a free-tier native @cf/ model
         assertTrue(cfModels.all { it.modelId.startsWith("@cf/") })
-        // Deprecated DeepSeek R1 must NOT exist in built-in models or quick-add presets
-        assertFalse(cfModels.any { it.modelId.contains("deepseek", ignoreCase = true) })
-        assertFalse(
-            CustomCloudflareModelCatalog.quickAddPresets.any {
-                it.modelId.contains("deepseek", ignoreCase = true)
-            }
-        )
 
-        // Legacy removed paid/deprecated IDs migrate cleanly to active free equivalents
+        // Legacy removed paid/deprecated IDs migrate cleanly to active equivalents
         assertEquals(AiModelOption.GEMINI_3_8_FLASH, AiModelOption.fromModelId("openai/gpt-6.2-sol"))
-        assertEquals(AiModelOption.GEMINI_3_8_FLASH, AiModelOption.fromModelId("anthropic/claude-fable-5.2"))
-        assertEquals(AiModelOption.CF_QWEN_QWQ_32B, AiModelOption.fromModelId("@cf/deepseek-ai/deepseek-r1-distill-qwen-32b"))
+        assertEquals(AiModelOption.CLAUDE_FABLE_5_2, AiModelOption.fromModelId("anthropic/claude-fable-5.2"))
+        assertEquals(AiModelOption.CF_DEEPSEEK_R1_32B, AiModelOption.fromModelId("@cf/deepseek-ai/deepseek-r1-distill-qwen-32b"))
         assertEquals(AiModelOption.CF_LLAMA_3_2_11B_VISION, AiModelOption.fromModelId("@cf/moondream/moondream3.1-9B-A2B"))
         assertEquals(AiModelOption.CF_FLUX_1_SCHNELL, AiModelOption.fromModelId("bytedance/seedream-5.5"))
         assertEquals(AiModelOption.CF_FLUX_1_SCHNELL, AiModelOption.fromModelId("klingai/kling-v4-image"))
@@ -129,8 +132,15 @@ class ExampleUnitTest {
             defaults.visibleCapabilities
         )
         val withCustomVideo = defaults.copy(
-            customCloudflareModels = listOf(
-                CustomCloudflareModel("custom/demo-video", "Demo Video", ModelTask.TEXT_TO_VIDEO)
+            customModels = listOf(
+                CustomAiModel(
+                    id = "custom-video-1",
+                    source = CustomModelSource.CUSTOM_HTTPS,
+                    protocol = ApiProtocol.OPENAI_COMPAT,
+                    displayName = "Demo Video",
+                    modelId = "custom/demo-video",
+                    task = ModelTask.TEXT_TO_VIDEO
+                )
             )
         )
         assertEquals(ModelCapability.entries, withCustomVideo.visibleCapabilities)
@@ -203,29 +213,53 @@ class ExampleUnitTest {
             CustomCloudflareModelCatalog.deriveDisplayName("@cf/meta/llama-3.3-70b-instruct-fp8-fast")
         )
 
-        val sample = listOf(
-            CustomCloudflareModel("@cf/meta/llama-3.1-8b-instruct-fast", "Llama 3.1 8B Fast", ModelTask.CHAT),
-            CustomCloudflareModel("@cf/stabilityai/stable-diffusion-xl-base-1.0", "SDXL Base 1.0", ModelTask.TEXT_TO_IMAGE)
+        val migratedCf = CustomAiModelCatalog.fromLegacyCloudflare(
+            CustomCloudflareModel("@cf/meta/llama-3.1-8b-instruct-fast", "Llama 3.1 8B Fast", ModelTask.CHAT)
+        )
+        val openRouterModel = CustomAiModel(
+            id = "or-deepseek-r1",
+            source = CustomModelSource.OPENROUTER,
+            protocol = ApiProtocol.OPENAI_COMPAT,
+            displayName = "DeepSeek R1 (OR)",
+            modelId = "deepseek/deepseek-r1",
+            baseUrl = "https://openrouter.ai/api/v1",
+            task = ModelTask.CHAT,
+            supportsImageInput = false,
+            supportsThinking = true,
+            useSavedProviderKey = false
         )
         val settings = ChatSettings(
-            customCloudflareModels = sample,
-            activeCustomCloudflareModelId = "@cf/meta/llama-3.1-8b-instruct-fast"
+            customModels = listOf(migratedCf, openRouterModel),
+            activeCustomModelId = migratedCf.id
         )
         assertEquals("@cf/meta/llama-3.1-8b-instruct-fast", settings.effectiveModelId)
         assertEquals("Llama 3.1 8B Fast", settings.effectiveDisplayName)
         assertEquals(ModelProvider.CLOUDFLARE, settings.effectiveProvider)
         assertEquals(ModelTask.CHAT, settings.effectiveTask)
         assertFalse(settings.effectiveSupportsThinking)
+
+        val openRouterActive = settings.copy(activeCustomModelId = openRouterModel.id)
+        assertEquals("deepseek/deepseek-r1", openRouterActive.effectiveModelId)
+        assertEquals(ApiProtocol.OPENAI_COMPAT, openRouterActive.effectiveProtocol)
+        assertTrue(openRouterActive.effectiveSupportsThinking)
     }
 
     @Test
-    fun securityValidatorsBlockUnsafeUrlsAndInvalidCloudflareAccounts() {
+    fun securityValidatorsBlockUnsafeUrlsSsrfPrivateRangesAndInvalidCloudflareAccounts() {
         assertTrue(ApiKeysConfig.isValidCustomBaseUrl("https://api.openai.com/v1"))
         assertTrue(ApiKeysConfig.isValidCustomBaseUrl("https://openrouter.ai/api/v1"))
+        assertTrue(ApiKeysConfig.isValidCustomBaseUrl("https://api.anthropic.com/v1"))
         assertFalse(ApiKeysConfig.isValidCustomBaseUrl("http://api.openai.com/v1"))
         assertFalse(ApiKeysConfig.isValidCustomBaseUrl("https://localhost/v1"))
         assertFalse(ApiKeysConfig.isValidCustomBaseUrl("https://127.0.0.1/v1"))
+        assertFalse(ApiKeysConfig.isValidCustomBaseUrl("https://10.0.0.1/v1"))
+        assertFalse(ApiKeysConfig.isValidCustomBaseUrl("https://172.16.0.1/v1"))
+        assertFalse(ApiKeysConfig.isValidCustomBaseUrl("https://192.168.1.1/v1"))
         assertFalse(ApiKeysConfig.isValidCustomBaseUrl("https://169.254.169.254/latest"))
+        assertFalse(ApiKeysConfig.isValidCustomBaseUrl("https://[::1]/v1"))
+        assertFalse(ApiKeysConfig.isValidCustomBaseUrl("https://[fc00::1]/v1"))
+        assertFalse(ApiKeysConfig.isValidCustomBaseUrl("https://router.local/v1"))
+        assertFalse(ApiKeysConfig.isValidCustomBaseUrl("https://metadata.internal/v1"))
         assertEquals("sk_1••••9999", ApiKeysConfig.maskKey("sk_123456789999"))
 
         assertTrue(ApiKeysConfig.isValidCloudflareAccountId("a1b2c3d4e5f678901234567890abcdef"))
@@ -664,5 +698,113 @@ class ExampleUnitTest {
         assertTrue(transcript.contains("<summary>Thinking Process</summary>"))
         assertTrue(transcript.contains("How does adaptive backgrounding work?"))
         assertTrue(transcript.contains("It promotes to a dataSync service only when backgrounded."))
+    }
+
+    @Test
+    fun anthropicThinkingBudgetsScaleAcrossTiers() {
+        assertNull(AnthropicClient.thinkingBudgetFor(ThinkingLevelOption.OFF))
+        assertEquals(2048, AnthropicClient.thinkingBudgetFor(ThinkingLevelOption.LOW))
+        assertEquals(4096, AnthropicClient.thinkingBudgetFor(ThinkingLevelOption.MEDIUM))
+        assertEquals(8192, AnthropicClient.thinkingBudgetFor(ThinkingLevelOption.HIGH))
+        assertEquals(16_384, AnthropicClient.thinkingBudgetFor(ThinkingLevelOption.XHIGH))
+    }
+
+    @Test
+    fun thinkTagSplitterSupportsThoughtReasoningAndCaseInsensitiveTags() {
+        val thoughts = StringBuilder()
+        val answers = StringBuilder()
+        val splitter = ThinkTagStreamSplitter { t, a ->
+            thoughts.append(t)
+            answers.append(a)
+        }
+        listOf("<THO", "UGHT>Check edge case</THOUGHT>\n\n", "Result is 42.").forEach { splitter.push(it) }
+        splitter.flush()
+        assertEquals("Check edge case", thoughts.toString())
+        assertEquals("Result is 42.", answers.toString())
+
+        val rThoughts = StringBuilder()
+        val rAnswers = StringBuilder()
+        val rSplitter = ThinkTagStreamSplitter { t, a ->
+            rThoughts.append(t)
+            rAnswers.append(a)
+        }
+        rSplitter.push("<reasoning>Verify bounds</reasoning>\nClean output")
+        rSplitter.flush()
+        assertEquals("Verify bounds", rThoughts.toString())
+        assertEquals("Clean output", rAnswers.toString())
+    }
+
+    @Test
+    fun newVisualEnginesParseCsvTablesColorPalettesAndMermaidStateDiagrams() {
+        val csvInput = listOf(
+            "Model,Latency,\"Notes, Extra\"",
+            "\"Gemini 3.8\",0.4,\"Fast, \"\"reliable\"\"\"",
+            "\"Claude Sonnet\",0.7,\"Sharp code\""
+        ).joinToString("\n")
+        val csv = parseCsvTable(csvInput)
+        assertNotNull(csv)
+        assertEquals(listOf("Model", "Latency", "Notes, Extra"), csv!!.headers)
+        assertEquals(2, csv.rows.size)
+        assertEquals("Fast, \"reliable\"", csv.rows[0][2])
+
+        val palette = parseColorPalette(
+            """
+            Onyx Primary: #3B82F6
+            Emerald: #10B981
+            Amber: #F59E0B
+            """.trimIndent()
+        )
+        assertNotNull(palette)
+        assertEquals(3, palette!!.size)
+        assertEquals("#3B82F6", palette[0].hex)
+        assertEquals("Onyx Primary", palette[0].name)
+
+        val stateDiagram = parseMermaidStateDiagram(
+            """
+            stateDiagram-v2
+              [*] --> Idle
+              Idle --> Streaming : Send
+              Streaming --> Done : Complete
+              Done --> [*]
+            """.trimIndent()
+        )
+        assertNotNull(stateDiagram)
+        assertEquals(DiagramKind.FLOWCHART, stateDiagram!!.kind)
+        assertEquals(4, stateDiagram.edges.size)
+
+        val md = """
+            ```csv
+            Name,Score
+            Alpha,98
+            Beta,91
+            ```
+
+            ```palette
+            Sky: #38BDF8
+            Violet: #A78BFA
+            ```
+
+            ```mermaid
+            stateDiagram-v2
+              [*] --> Ready
+              Ready --> Active : Start
+            ```
+        """.trimIndent()
+        val blocks = parseMarkdownBlocks(md)
+        assertTrue(blocks.any { it is MarkdownBlock.CsvTableBlock })
+        assertTrue(blocks.any { it is MarkdownBlock.ColorPaletteBlock })
+        assertTrue(blocks.any { it is MarkdownBlock.DiagramBlock })
+    }
+
+    @Test
+    fun multiSourceCustomRegistryAndPromptTemplatesValidateCleanly() {
+        assertEquals(15, CustomModelSource.entries.size)
+        assertTrue(PromptTemplateCatalog.templates.size >= 6)
+
+        assertTrue(CustomAiModelCatalog.isValidModelId("anthropic/claude-sonnet-4.5", ApiProtocol.OPENAI_COMPAT))
+        assertTrue(CustomAiModelCatalog.isValidModelId("claude-sonnet-5-5", ApiProtocol.ANTHROPIC))
+        assertTrue(CustomAiModelCatalog.isValidModelId("@cf/meta/llama-3.3-70b-instruct-fp8-fast", ApiProtocol.CLOUDFLARE))
+        assertFalse(CustomAiModelCatalog.isValidModelId("../bad/id", ApiProtocol.OPENAI_COMPAT))
+        assertFalse(CustomAiModelCatalog.isValidModelId("model?key=1", ApiProtocol.OPENAI_COMPAT))
     }
 }

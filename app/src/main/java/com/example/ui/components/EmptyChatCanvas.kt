@@ -3,6 +3,7 @@ package com.example.ui.components
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,6 +27,7 @@ import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Videocam
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.KeyboardArrowRight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -52,11 +54,13 @@ import com.example.data.model.ModelTask
 import com.example.data.preferences.ApiKeysConfig
 import com.example.ui.theme.LocalOnyxColors
 
+private val ENGINE_BADGES = listOf("Mermaid", "LaTeX Math", "Charts", "CSV Tables", "Live Search", "BYOK Vault")
+
 private fun starterPromptsFor(task: ModelTask): List<String> = when (task) {
     ModelTask.CHAT -> listOf(
-        "Write a thread-safe Kotlin coroutine rate limiter with tests",
-        "Compare SQLite WAL mode vs DELETE journal mode for Android apps",
-        "Summarize the key trade-offs between REST and gRPC"
+        "Design a clean event-driven Android architecture with a Mermaid flowchart diagram",
+        "Compare Kotlin Flow, RxJava & Coroutines in a CSV data table I can sort and search",
+        "Write a thread-safe Kotlin coroutine token-bucket rate limiter with edge-case tests"
     )
     ModelTask.VISION -> listOf(
         "Describe everything visible in this image in clear detail",
@@ -89,7 +93,7 @@ private fun starterPromptsFor(task: ModelTask): List<String> = when (task) {
         "Namaste! Aaj hum ek nayi kahani shuru karte hain."
     )
     ModelTask.STT -> listOf(
-        "Tap the microphone button below to record a voice note for transcription",
+        "Tap the microphone button below to record a voice note with live waveform metering",
         "Or tap + and choose Audio file to transcribe an existing recording"
     )
 }
@@ -101,12 +105,18 @@ fun EmptyChatCanvas(
     onSelectPrompt: (String) -> Unit,
     onSelectCapability: (ModelCapability) -> Unit,
     onOpenModelPicker: () -> Unit,
+    onOpenAddCustomModel: () -> Unit = {},
     onOpenApiKeys: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val onyxColors = LocalOnyxColors.current
     val providerAccent = onyxColors.providerAccent(settings.effectiveProvider)
-    val isProviderConfigured = apiKeys.isConfigured(settings.effectiveProvider)
+    val activeCustom = settings.activeCustomModel
+    val isProviderConfigured = if (activeCustom != null) {
+        apiKeys.isCustomModelConfigured(activeCustom)
+    } else {
+        apiKeys.isConfigured(settings.effectiveProvider)
+    }
 
     Box(
         modifier = modifier
@@ -114,33 +124,33 @@ fun EmptyChatCanvas(
             .background(
                 Brush.verticalGradient(
                     colors = listOf(
-                        providerAccent.copy(alpha = 0.055f),
-                        Color.Transparent,
+                        providerAccent.copy(alpha = 0.08f),
+                        providerAccent.copy(alpha = 0.02f),
                         Color.Transparent
                     )
                 )
             )
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 20.dp),
+            .padding(horizontal = 20.dp, vertical = 18.dp),
         contentAlignment = Alignment.Center
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .widthIn(max = 460.dp),
+                .widthIn(max = 500.dp),
             horizontalAlignment = Alignment.Start
         ) {
-            // Quiet editorial header — refined monogram + wordmark
+            // Editorial OLED Header
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.padding(bottom = 18.dp)
+                horizontalArrangement = Arrangement.spacedBy(13.dp),
+                modifier = Modifier.padding(bottom = 12.dp)
             ) {
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(15.dp),
                     color = MaterialTheme.colorScheme.surfaceContainer,
-                    border = BorderStroke(1.dp, onyxColors.hairlineStrong),
-                    modifier = Modifier.size(44.dp)
+                    border = BorderStroke(1.dp, providerAccent.copy(alpha = 0.42f)),
+                    modifier = Modifier.size(46.dp)
                 ) {
                     Image(
                         painter = painterResource(id = R.drawable.img_onyx_emblem),
@@ -148,10 +158,10 @@ fun EmptyChatCanvas(
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
                             .fillMaxSize()
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(15.dp))
                     )
                 }
-                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.weight(1f)) {
                     Text(
                         text = "Onyx",
                         style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
@@ -159,7 +169,7 @@ fun EmptyChatCanvas(
                     )
                     Text(
                         text = when (settings.effectiveTask) {
-                            ModelTask.CHAT -> "Multi-turn reasoning & code workspace"
+                            ModelTask.CHAT -> "Multi-engine AI studio · Android 15 ARM64"
                             ModelTask.VISION -> "Image understanding & visual Q&A"
                             ModelTask.TRANSLATION -> "Direct multilingual translation"
                             ModelTask.TEXT_TO_IMAGE -> "High-resolution image synthesis"
@@ -172,9 +182,58 @@ fun EmptyChatCanvas(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+                Surface(
+                    onClick = onOpenAddCustomModel,
+                    shape = RoundedCornerShape(999.dp),
+                    color = onyxColors.customContainer,
+                    border = BorderStroke(1.dp, onyxColors.customAccent.copy(alpha = 0.45f)),
+                    modifier = Modifier.testTag("empty_add_custom_model_pill")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = null,
+                            tint = onyxColors.customAccent,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = "Custom",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = onyxColors.customAccent
+                        )
+                    }
+                }
             }
 
-            // Unified 4-mode segmented rail (Chat · Image · Video · Voice)
+            // Compact Visual Engine Capabilities Strip
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(bottom = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                ENGINE_BADGES.forEach { badge ->
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, onyxColors.hairlineSubtle)
+                    ) {
+                        Text(
+                            text = badge,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+
+            // Segmented Capability Rail
             Surface(
                 shape = RoundedCornerShape(15.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -192,19 +251,11 @@ fun EmptyChatCanvas(
                         Surface(
                             onClick = { onSelectCapability(cap) },
                             shape = RoundedCornerShape(11.dp),
-                            color = if (selected) {
-                                MaterialTheme.colorScheme.surfaceContainerHighest
-                            } else {
-                                Color.Transparent
-                            },
-                            border = if (selected) {
-                                BorderStroke(1.dp, onyxColors.hairlineStrong)
-                            } else {
-                                null
-                            },
+                            color = if (selected) MaterialTheme.colorScheme.surfaceContainerHighest else Color.Transparent,
+                            border = if (selected) BorderStroke(1.dp, providerAccent.copy(alpha = 0.45f)) else null,
                             modifier = Modifier
                                 .weight(1f)
-                                .height(40.dp)
+                                .height(42.dp)
                                 .testTag("empty_mode_${cap.name.lowercase()}")
                         ) {
                             Row(
@@ -227,11 +278,7 @@ fun EmptyChatCanvas(
                                 Text(
                                     text = cap.label,
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = if (selected) {
-                                        MaterialTheme.colorScheme.onBackground
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
+                                    color = if (selected) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -248,7 +295,7 @@ fun EmptyChatCanvas(
                 onClick = onOpenModelPicker,
                 shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.surfaceContainer,
-                border = BorderStroke(1.dp, onyxColors.hairlineSubtle),
+                border = BorderStroke(1.dp, providerAccent.copy(alpha = 0.28f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("empty_active_model_card")
@@ -256,6 +303,7 @@ fun EmptyChatCanvas(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .background(Brush.horizontalGradient(listOf(providerAccent.copy(alpha = 0.07f), Color.Transparent)))
                         .padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(11.dp)
@@ -276,7 +324,7 @@ fun EmptyChatCanvas(
                             horizontalArrangement = Arrangement.spacedBy(7.dp)
                         ) {
                             Text(
-                                text = if (settings.activeCustomCloudflareModel == null && settings.model == AiModelOption.CUSTOM_OPENAI) {
+                                text = if (activeCustom == null && settings.model == AiModelOption.CUSTOM_OPENAI) {
                                     apiKeys.customModelId.ifBlank { settings.effectiveDisplayName }
                                 } else {
                                     settings.effectiveDisplayName
@@ -323,7 +371,7 @@ fun EmptyChatCanvas(
                     onClick = onOpenApiKeys,
                     shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.surfaceContainer,
-                    border = BorderStroke(1.dp, providerAccent.copy(alpha = 0.5f)),
+                    border = BorderStroke(1.dp, providerAccent.copy(alpha = 0.52f)),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("setup_api_key_card")
@@ -354,8 +402,8 @@ fun EmptyChatCanvas(
                             verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             Text(
-                                text = "Connect ${settings.effectiveProvider.label}",
-                                style = MaterialTheme.typography.titleSmall,
+                                text = "Connect ${settings.effectiveSourceLabel}",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                                 color = MaterialTheme.colorScheme.onBackground
                             )
                             Text(
@@ -415,7 +463,7 @@ fun EmptyChatCanvas(
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
                                         contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                                        tint = providerAccent.copy(alpha = 0.7f),
                                         modifier = Modifier.size(15.dp)
                                     )
                                 }

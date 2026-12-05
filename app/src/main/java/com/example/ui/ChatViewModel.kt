@@ -4,17 +4,24 @@ import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.ai.ConnectionTestResult
 import com.example.ai.GenerationCoordinator
+import com.example.ai.OnyxHttpClient
+import com.example.ai.OpenAiCompatClient
 import com.example.data.export.CodeFileExporter
 import com.example.data.local.ChatMessageEntity
 import com.example.data.local.ChatThreadEntity
 import com.example.data.media.AudioPlaybackController
 import com.example.data.media.AudioPlaybackState
 import com.example.data.media.VoiceRecorderController
+import com.example.data.media.VoiceRecordingState
 import com.example.data.model.AiModelOption
+import com.example.data.model.ApiProtocol
 import com.example.data.model.AttachmentItem
 import com.example.data.model.AttachmentJsonCodec
 import com.example.data.model.ChatSettings
+import com.example.data.model.CustomAiModel
+import com.example.data.model.CustomAiModelCatalog
 import com.example.data.model.CustomCloudflareModel
 import com.example.data.model.CustomCloudflareModelCatalog
 import com.example.data.model.LiveStreamState
@@ -27,6 +34,7 @@ import com.example.data.model.TtsLanguageMode
 import com.example.data.preferences.ApiKeysConfig
 import com.example.data.preferences.SettingsRepository
 import com.example.ui.markdown.MarkdownBlock
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -70,6 +78,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     val activeThreadIds: StateFlow<Set<String>> = coordinator.activeThreadIds
     val audioPlayback: StateFlow<AudioPlaybackState> = audioController.state
     val isRecordingVoice: StateFlow<Boolean> = voiceRecorder.isRecording
+    val voiceRecordingState: StateFlow<VoiceRecordingState> = voiceRecorder.state
 
     private val _pendingAttachments = MutableStateFlow<List<AttachmentItem>>(emptyList())
     val pendingAttachments: StateFlow<List<AttachmentItem>> = _pendingAttachments.asStateFlow()
@@ -79,6 +88,18 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _snackbarEvents = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val snackbarEvents: SharedFlow<String> = _snackbarEvents.asSharedFlow()
+
+    fun isActiveModelConfigured(
+        currentSettings: ChatSettings = settings.value,
+        keys: ApiKeysConfig = apiKeys.value
+    ): Boolean {
+        val activeCustom = currentSettings.activeCustomModel
+        return if (activeCustom != null) {
+            keys.isCustomModelConfigured(activeCustom)
+        } else {
+            keys.isConfigured(currentSettings.effectiveProvider)
+        }
+    }
 
     fun startNewChat() {
         audioController.stopAndRelease()
@@ -125,9 +146,60 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { settingsRepository.updateModel(model) }
     }
 
-    fun selectCustomCloudflareModel(modelId: String) {
-        viewModelScope.launch { settingsRepository.selectCustomCloudflareModel(modelId) }
+    fun selectCustomModel(customModelId: String) {
+        viewModelScope.launch { settingsRepository.selectCustomModel(customModelId) }
     }
+
+    fun saveCustomModel(
+        model: CustomAiModel,
+        dedicatedApiKey: String? = null,
+        clearDedicatedKey: Boolean = false
+    ): Boolean {
+        val cleanId = model.modelId.trim()
+        if (!CustomAiModelCatalog.isValidModelId(cleanId, model.protocol)) {
+            val hint = if (model.protocol == ApiProtocol.CLOUDFLARE) {
+                "Enter a valid Cloudflare model slug (e.g. @cf/meta/llama-3.3-70b-instruct-fp8-fast)"
+            } else {
+                "Enter a valid model ID (no spaces or query strings)"
+            }
+            _snackbarEvents.tryEmit(hint)
+            return false
+        }
+        val cleanUrl = model.effectiveBaseUrl
+        if (!CustomAiModelCatalog.isValidEndpointForProtocol(cleanUrl, model.protocol)) {
+            _snackbarEvents.tryEmit("Endpoint must be a valid public https:// URL")
+            return false
+        }
+        val cleanName = model.displayName.trim().ifBlank {
+            CustomAiModelCatalog.deriveDisplayName(cleanId)
+        }
+        val normalized = model.copy(
+            modelId = cleanId,
+            displayName = cleanName,
+            baseUrl = cleanUrl
+        )
+        if (clearDedicatedKey) {
+            apiKeyVault.removeCustomModelKey(normalized.id)
+        } else if (!dedicatedApiKey.isNullOrBlank()) {
+            apiKeyVault.saveCustomModelKey(normalized.id, dedicatedApiKey)
+        }
+        viewModelScope.launch {
+            settingsRepository.upsertCustomModel(normalized, selectImmediately = true)
+            _snackbarEvents.tryEmit("Saved $cleanName (${normalized.source.shortLabel})")
+        }
+        return true
+    }
+
+    fun removeCustomModel(customModelId: String) {
+        apiKeyVault.removeCustomModelKey(customModelId)
+        viewModelScope.launch {
+            settingsRepository.removeCustomModel(customModelId)
+            _snackbarEvents.tryEmit("Removed custom model")
+        }
+    }
+
+    // Legacy Cloudflare helpers preserved for callers/tests
+    fun selectCustomCloudflareModel(modelId: String) = selectCustomModel(modelId)
 
     fun addCustomCloudflareModel(modelId: String, displayName: String, task: ModelTask): Boolean {
         val cleanId = modelId.trim()
@@ -138,36 +210,46 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val cleanName = displayName.trim().ifBlank {
             CustomCloudflareModelCatalog.deriveDisplayName(cleanId)
         }
-        viewModelScope.launch {
-            settingsRepository.addCustomCloudflareModel(
-                CustomCloudflareModel(modelId = cleanId, displayName = cleanName, task = task),
-                selectImmediately = true
+        return saveCustomModel(
+            CustomAiModelCatalog.fromLegacyCloudflare(
+                CustomCloudflareModel(modelId = cleanId, displayName = cleanName, task = task)
             )
-            _snackbarEvents.tryEmit("Added $cleanName")
-        }
-        return true
+        )
     }
 
-    fun removeCustomCloudflareModel(modelId: String) {
-        viewModelScope.launch {
-            settingsRepository.removeCustomCloudflareModel(modelId)
-            _snackbarEvents.tryEmit("Removed custom Cloudflare model")
-        }
-    }
+    fun removeCustomCloudflareModel(modelId: String) = removeCustomModel(modelId)
+
+    suspend fun fetchRemoteModels(baseUrl: String, apiKey: String): Result<List<String>> =
+        OpenAiCompatClient.fetchAvailableModels(baseUrl = baseUrl, apiKey = apiKey)
+
+    suspend fun testProviderConnection(provider: ModelProvider): ConnectionTestResult =
+        OnyxHttpClient.testBuiltInProvider(provider, apiKeys.value)
+
+    suspend fun testCustomEndpoint(
+        protocol: ApiProtocol,
+        baseUrl: String,
+        apiKey: String
+    ): ConnectionTestResult = OnyxHttpClient.testConnection(
+        protocol = protocol,
+        baseUrl = baseUrl,
+        apiKey = apiKey,
+        cloudflareAccountId = apiKeys.value.cloudflareAccountId
+    )
 
     fun selectCapabilityDefault(capability: ModelCapability) {
         val keys = apiKeys.value
         val currentSettings = settings.value
         if (capability == ModelCapability.VIDEO) {
-            val customVideo = currentSettings.customCloudflareModels.firstOrNull { it.capability == ModelCapability.VIDEO }
+            val customVideo = currentSettings.customModels.firstOrNull { it.capability == ModelCapability.VIDEO }
             if (customVideo != null) {
-                selectCustomCloudflareModel(customVideo.modelId)
+                selectCustomModel(customVideo.id)
             }
             return
         }
         val target = when (capability) {
             ModelCapability.CHAT -> when {
                 keys.isConfigured(ModelProvider.GEMINI) -> AiModelOption.GEMINI_3_8_FLASH
+                keys.isConfigured(ModelProvider.ANTHROPIC) -> AiModelOption.CLAUDE_SONNET_5_5
                 keys.isConfigured(ModelProvider.CLOUDFLARE) -> AiModelOption.CF_LLAMA_3_3_70B_FAST
                 keys.isConfigured(ModelProvider.SARVAM) -> AiModelOption.SARVAM_105B
                 keys.isConfigured(ModelProvider.CUSTOM) -> AiModelOption.CUSTOM_OPENAI
@@ -188,14 +270,31 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     fun selectThinkingLevel(level: ThinkingLevelOption) {
         val current = settings.value
         if (!current.effectiveSupportsThinking) return
-        viewModelScope.launch { settingsRepository.updateThinkingLevel(current.model, level) }
+        viewModelScope.launch {
+            settingsRepository.updateThinkingLevel(
+                model = current.model,
+                level = level,
+                isCustom = current.activeCustomModel != null
+            )
+        }
     }
 
     fun cycleThinkingLevel() {
         val current = settings.value
         if (!current.effectiveSupportsThinking) return
-        val next = current.model.nextThinking(current.effectiveThinkingLevel)
-        selectThinkingLevel(next)
+        selectThinkingLevel(current.nextEffectiveThinkingLevel())
+    }
+
+    fun toggleGoogleSearchGrounding() {
+        val current = settings.value
+        if (!current.effectiveSupportsSearchGrounding) return
+        val next = !current.googleSearchGroundingEnabled
+        viewModelScope.launch {
+            settingsRepository.updateGoogleSearchGrounding(next)
+            _snackbarEvents.tryEmit(
+                if (next) "Google Search grounding enabled" else "Google Search grounding off"
+            )
+        }
     }
 
     fun updateTtsConfig(languageMode: TtsLanguageMode, languageCode: String, voiceId: String) {
@@ -214,6 +313,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         personaId: String,
         systemPrompt: String,
         temperature: Float?,
+        topP: Float?,
+        maxOutputTokens: Int?,
+        googleSearchGroundingEnabled: Boolean,
         backgroundContinuationEnabled: Boolean
     ) {
         viewModelScope.launch {
@@ -221,6 +323,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 personaId = personaId,
                 systemPrompt = systemPrompt,
                 temperature = temperature,
+                topP = topP,
+                maxOutputTokens = maxOutputTokens,
+                googleSearchGroundingEnabled = googleSearchGroundingEnabled,
                 backgroundContinuationEnabled = backgroundContinuationEnabled
             )
             _snackbarEvents.tryEmit("Chat controls updated")
@@ -262,6 +367,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         _snackbarEvents.tryEmit("Gemini API key saved on device")
     }
 
+    fun saveAnthropicKey(key: String) {
+        apiKeyVault.saveAnthropicKey(key)
+        _snackbarEvents.tryEmit("Anthropic API key saved on device")
+    }
+
     fun saveCloudflareConfig(accountId: String, apiToken: String) {
         apiKeyVault.saveCloudflareConfig(accountId, apiToken)
         _snackbarEvents.tryEmit("Cloudflare Workers AI credentials saved on device")
@@ -295,28 +405,38 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun removeAttachment(id: String) {
+        var removedPath: String? = null
         _pendingAttachments.update { current ->
-            current.firstOrNull { it.id == id }?.let { item ->
-                runCatching { File(item.localFilePath).delete() }
-            }
+            removedPath = current.firstOrNull { it.id == id }?.localFilePath
             current.filterNot { it.id == id }
+        }
+        removedPath?.let { path ->
+            viewModelScope.launch(Dispatchers.IO) {
+                runCatching { File(path).delete() }
+            }
         }
     }
 
     fun startVoiceRecording() {
-        voiceRecorder.startRecording()
-            .onFailure { err -> _snackbarEvents.tryEmit(err.localizedMessage ?: "Could not start microphone") }
+        viewModelScope.launch {
+            voiceRecorder.startRecording()
+                .onFailure { err ->
+                    _snackbarEvents.tryEmit(err.localizedMessage ?: "Could not start microphone")
+                }
+        }
     }
 
     fun stopVoiceRecordingAndAttach() {
-        voiceRecorder.stopAndFinish()
-            .onSuccess { clip ->
-                _pendingAttachments.update { it + clip }
-                _snackbarEvents.tryEmit("Voice clip attached — tap send to transcribe")
-            }
-            .onFailure { err ->
-                _snackbarEvents.tryEmit(err.localizedMessage ?: "Recording cancelled")
-            }
+        viewModelScope.launch {
+            voiceRecorder.stopAndFinish()
+                .onSuccess { clip ->
+                    _pendingAttachments.update { it + clip }
+                    _snackbarEvents.tryEmit("Voice clip attached — tap send to transcribe")
+                }
+                .onFailure { err ->
+                    _snackbarEvents.tryEmit(err.localizedMessage ?: "Recording cancelled")
+                }
+        }
     }
 
     fun cancelVoiceRecording() {
@@ -329,14 +449,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         if (prompt.isEmpty() && attachments.isEmpty()) return false
 
         val currentSettings = settings.value
-        val historyAttachments = messages.value.flatMap { msg ->
-            AttachmentJsonCodec.decode(msg.attachmentsJson)
-                .filter { File(it.localFilePath).exists() }
-        }
         val missingMediaWarning = MediaRequirementValidator.missingMediaMessage(
             task = currentSettings.effectiveTask,
             pendingAttachments = attachments,
-            historicalAttachments = historyAttachments
+            historicalAttachments = decodedThreadAttachments()
         )
         if (missingMediaWarning != null) {
             _snackbarEvents.tryEmit(missingMediaWarning)
@@ -355,15 +471,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     fun editAndResendPrompt(userMessageId: String, newPromptText: String) {
         val currentSettings = settings.value
-        if (!apiKeys.value.isConfigured(currentSettings.effectiveProvider)) {
-            _snackbarEvents.tryEmit("Add your ${currentSettings.effectiveProvider.label} API key first")
+        if (!isActiveModelConfigured(currentSettings)) {
+            _snackbarEvents.tryEmit("Add credentials for ${currentSettings.effectiveSourceLabel} first")
             return
         }
-        val historyAttachments = existingThreadAttachments()
         val missingMedia = MediaRequirementValidator.missingMediaMessage(
             task = currentSettings.effectiveTask,
             pendingAttachments = emptyList(),
-            historicalAttachments = historyAttachments
+            historicalAttachments = decodedThreadAttachments()
         )
         if (missingMedia != null) {
             _snackbarEvents.tryEmit(missingMedia)
@@ -422,14 +537,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     fun regenerateMessage(messageId: String) {
         val currentSettings = settings.value
-        if (!apiKeys.value.isConfigured(currentSettings.effectiveProvider)) {
-            _snackbarEvents.tryEmit("Add your ${currentSettings.effectiveProvider.label} API key first")
+        if (!isActiveModelConfigured(currentSettings)) {
+            _snackbarEvents.tryEmit("Add credentials for ${currentSettings.effectiveSourceLabel} first")
             return
         }
         val missingMedia = MediaRequirementValidator.missingMediaMessage(
             task = currentSettings.effectiveTask,
             pendingAttachments = emptyList(),
-            historicalAttachments = existingThreadAttachments()
+            historicalAttachments = decodedThreadAttachments()
         )
         if (missingMedia != null) {
             _snackbarEvents.tryEmit(missingMedia)
@@ -450,7 +565,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val missingMedia = MediaRequirementValidator.missingMediaMessage(
             task = model.task,
             pendingAttachments = emptyList(),
-            historicalAttachments = existingThreadAttachments()
+            historicalAttachments = decodedThreadAttachments()
         )
         if (missingMedia != null) {
             _snackbarEvents.tryEmit(missingMedia)
@@ -462,7 +577,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             val updated = settings.value.copy(
                 model = model,
                 thinkingLevel = clamped,
-                activeCustomCloudflareModelId = ""
+                activeCustomModelId = ""
             )
             coordinator.regenerateMessage(
                 threadId = _activeThreadId.value,
@@ -472,10 +587,35 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun existingThreadAttachments(): List<AttachmentItem> =
+    fun retryWithCustomModel(messageId: String, customModel: CustomAiModel) {
+        if (!apiKeys.value.isCustomModelConfigured(customModel)) {
+            _snackbarEvents.tryEmit("Configure credentials for ${customModel.displayName} first")
+            return
+        }
+        val missingMedia = MediaRequirementValidator.missingMediaMessage(
+            task = customModel.task,
+            pendingAttachments = emptyList(),
+            historicalAttachments = decodedThreadAttachments()
+        )
+        if (missingMedia != null) {
+            _snackbarEvents.tryEmit(missingMedia)
+            return
+        }
+        viewModelScope.launch {
+            settingsRepository.selectCustomModel(customModel.id)
+            val updated = settings.value.copy(activeCustomModelId = customModel.id)
+            coordinator.regenerateMessage(
+                threadId = _activeThreadId.value,
+                targetAssistantMessageId = messageId,
+                settings = updated
+            )
+        }
+    }
+
+    private fun decodedThreadAttachments(): List<AttachmentItem> =
         messages.value.flatMap { msg ->
             AttachmentJsonCodec.decode(msg.attachmentsJson)
-                .filter { File(it.localFilePath).exists() }
+                .filter { it.localFilePath.isNotBlank() }
         }
 
     fun cancelGeneration() {
@@ -524,15 +664,18 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun clearPendingAttachments() {
-        _pendingAttachments.value.forEach { item ->
-            runCatching { File(item.localFilePath).delete() }
-        }
+        val paths = _pendingAttachments.value.map { it.localFilePath }
         _pendingAttachments.value = emptyList()
+        if (paths.isNotEmpty()) {
+            viewModelScope.launch(Dispatchers.IO) {
+                paths.forEach { path -> runCatching { File(path).delete() } }
+            }
+        }
     }
 
     override fun onCleared() {
-        audioController.stopAndRelease()
-        voiceRecorder.stopAndDiscard()
+        audioController.destroy()
+        voiceRecorder.destroy()
         super.onCleared()
     }
 }

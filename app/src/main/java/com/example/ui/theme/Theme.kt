@@ -16,12 +16,15 @@ import com.example.data.model.ModelProvider
 data class OnyxExtendedColors(
     val hairlineSubtle: Color = HairlineSubtle,
     val hairlineStrong: Color = HairlineStrong,
+    val specularRim: Color = SpecularRim,
     val userBubbleTop: Color = UserBubbleTop,
     val userBubbleBottom: Color = UserBubbleBottom,
     val sarvamAccent: Color = SarvamCoral,
     val sarvamContainer: Color = SarvamCoralBg,
     val geminiAccent: Color = GeminiBlue,
     val geminiContainer: Color = GeminiBlueBg,
+    val anthropicAccent: Color = AnthropicAmber,
+    val anthropicContainer: Color = AnthropicAmberBg,
     val cloudflareAccent: Color = CloudflareOrange,
     val cloudflareContainer: Color = CloudflareOrangeBg,
     val customAccent: Color = CustomTeal,
@@ -42,6 +45,7 @@ data class OnyxExtendedColors(
     fun providerAccent(provider: ModelProvider): Color = when (provider) {
         ModelProvider.SARVAM -> sarvamAccent
         ModelProvider.GEMINI -> geminiAccent
+        ModelProvider.ANTHROPIC -> anthropicAccent
         ModelProvider.CLOUDFLARE -> cloudflareAccent
         ModelProvider.CUSTOM -> customAccent
     }
@@ -49,6 +53,7 @@ data class OnyxExtendedColors(
     fun providerContainer(provider: ModelProvider): Color = when (provider) {
         ModelProvider.SARVAM -> sarvamContainer
         ModelProvider.GEMINI -> geminiContainer
+        ModelProvider.ANTHROPIC -> anthropicContainer
         ModelProvider.CLOUDFLARE -> cloudflareContainer
         ModelProvider.CUSTOM -> customContainer
     }

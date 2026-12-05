@@ -1,6 +1,6 @@
 {
   "name": "Onyx",
-  "description": "Clean AMOLED pitch-black Bring-Your-Own-Key (BYOK) AI chat client supporting Sarvam AI, Gemini, and Custom OpenAI-compatible APIs with encrypted on-device key storage.",
+  "description": "AMOLED pitch-black Bring-Your-Own-Key (BYOK) AI chat client for Android 15+ (ARM64) supporting Gemini, Anthropic Claude, Sarvam AI, Cloudflare Workers AI, and unlimited multi-source custom models with encrypted on-device key storage.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

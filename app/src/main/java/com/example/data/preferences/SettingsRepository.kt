@@ -6,10 +6,13 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.model.AiModelOption
 import com.example.data.model.ChatSettings
+import com.example.data.model.CustomAiModel
+import com.example.data.model.CustomAiModelCatalog
 import com.example.data.model.CustomCloudflareModel
 import com.example.data.model.CustomCloudflareModelCatalog
 import com.example.data.model.ModelProvider
@@ -33,9 +36,14 @@ class SettingsRepository(private val context: Context) {
         val TRANSLATION_TARGET_LANG = stringPreferencesKey("translation_target_lang")
         val CUSTOM_CF_MODELS_JSON = stringPreferencesKey("custom_cf_models_json")
         val ACTIVE_CUSTOM_CF_MODEL_ID = stringPreferencesKey("active_custom_cf_model_id")
+        val CUSTOM_AI_MODELS_JSON = stringPreferencesKey("custom_ai_models_json")
+        val ACTIVE_CUSTOM_AI_MODEL_ID = stringPreferencesKey("active_custom_ai_model_id")
         val SYSTEM_PROMPT = stringPreferencesKey("system_prompt")
         val ACTIVE_PERSONA_ID = stringPreferencesKey("active_persona_id")
         val TEMPERATURE = floatPreferencesKey("temperature")
+        val TOP_P = floatPreferencesKey("top_p")
+        val MAX_OUTPUT_TOKENS = intPreferencesKey("max_output_tokens")
+        val GOOGLE_SEARCH_GROUNDING = booleanPreferencesKey("google_search_grounding")
         val BACKGROUND_CONTINUATION = booleanPreferencesKey("background_continuation")
     }
 
@@ -47,24 +55,45 @@ class SettingsRepository(private val context: Context) {
         val rawThinking = ThinkingLevelOption.fromKey(
             prefs[Keys.THINKING_LEVEL] ?: model.defaultThinkingLevel.key
         )
-        val customCfModels = CustomCloudflareModelCatalog.decode(prefs[Keys.CUSTOM_CF_MODELS_JSON])
-        val activeCustomId = prefs[Keys.ACTIVE_CUSTOM_CF_MODEL_ID].orEmpty()
-            .takeIf { id -> customCfModels.any { it.modelId == id } }
-            .orEmpty()
+
+        // Merge modern multi-source custom models with any legacy Cloudflare custom models seamlessly
+        val modernCustom = CustomAiModelCatalog.decode(prefs[Keys.CUSTOM_AI_MODELS_JSON])
+        val legacyCf = CustomCloudflareModelCatalog.decode(prefs[Keys.CUSTOM_CF_MODELS_JSON])
+            .map { CustomAiModelCatalog.fromLegacyCloudflare(it) }
+        val mergedCustom = buildList {
+            addAll(modernCustom)
+            legacyCf.forEach { legacy ->
+                if (none { it.modelId.equals(legacy.modelId, ignoreCase = true) && it.protocol == legacy.protocol }) {
+                    add(legacy)
+                }
+            }
+        }
+
+        val rawActiveCustom = prefs[Keys.ACTIVE_CUSTOM_AI_MODEL_ID].orEmpty()
+            .ifBlank { prefs[Keys.ACTIVE_CUSTOM_CF_MODEL_ID].orEmpty() }
+        val activeCustomId = mergedCustom.firstOrNull {
+            it.id == rawActiveCustom || it.modelId == rawActiveCustom
+        }?.id.orEmpty()
+
         val storedTemp = prefs[Keys.TEMPERATURE]?.takeIf { it in 0f..1.5f }
+        val storedTopP = prefs[Keys.TOP_P]?.takeIf { it in 0.1f..1.0f }
+        val storedMaxTokens = prefs[Keys.MAX_OUTPUT_TOKENS]?.takeIf { it in 512..65_536 }
 
         ChatSettings(
             model = model,
-            thinkingLevel = model.clampThinking(rawThinking),
+            thinkingLevel = if (activeCustomId.isBlank()) model.clampThinking(rawThinking) else rawThinking,
             ttsLanguageMode = TtsLanguageMode.fromKey(prefs[Keys.TTS_LANGUAGE_MODE]),
             ttsLanguageCode = prefs[Keys.TTS_LANGUAGE_CODE].orEmpty(),
             ttsVoiceId = prefs[Keys.TTS_VOICE_ID].orEmpty(),
             translationTargetLang = prefs[Keys.TRANSLATION_TARGET_LANG].orEmpty(),
-            customCloudflareModels = customCfModels,
-            activeCustomCloudflareModelId = activeCustomId,
+            customModels = mergedCustom,
+            activeCustomModelId = activeCustomId,
             systemPrompt = prefs[Keys.SYSTEM_PROMPT].orEmpty(),
             activePersonaId = prefs[Keys.ACTIVE_PERSONA_ID] ?: "default",
             temperature = storedTemp,
+            topP = storedTopP,
+            maxOutputTokens = storedMaxTokens,
+            googleSearchGroundingEnabled = prefs[Keys.GOOGLE_SEARCH_GROUNDING] ?: false,
             backgroundContinuationEnabled = prefs[Keys.BACKGROUND_CONTINUATION] ?: true
         )
     }
@@ -75,10 +104,12 @@ class SettingsRepository(private val context: Context) {
                 prefs[Keys.MODEL_ID] ?: AiModelOption.GEMINI_3_8_FLASH.modelId,
                 AiModelOption.GEMINI_3_8_FLASH
             )
-            val hadCustomCf = !prefs[Keys.ACTIVE_CUSTOM_CF_MODEL_ID].isNullOrBlank()
-            val prevProvider = if (hadCustomCf) ModelProvider.CLOUDFLARE else previousModel.provider
+            val hadCustom = !prefs[Keys.ACTIVE_CUSTOM_AI_MODEL_ID].isNullOrBlank() ||
+                !prefs[Keys.ACTIVE_CUSTOM_CF_MODEL_ID].isNullOrBlank()
+            val prevProvider = if (hadCustom) ModelProvider.CUSTOM else previousModel.provider
 
             prefs[Keys.MODEL_ID] = model.modelId
+            prefs[Keys.ACTIVE_CUSTOM_AI_MODEL_ID] = ""
             prefs[Keys.ACTIVE_CUSTOM_CF_MODEL_ID] = ""
             val current = ThinkingLevelOption.fromKey(
                 prefs[Keys.THINKING_LEVEL] ?: model.defaultThinkingLevel.key
@@ -92,11 +123,15 @@ class SettingsRepository(private val context: Context) {
         }
     }
 
-    suspend fun selectCustomCloudflareModel(modelId: String) {
+    suspend fun selectCustomModel(customModelId: String) {
         context.onyxSettingsStore.edit { prefs ->
-            val current = CustomCloudflareModelCatalog.decode(prefs[Keys.CUSTOM_CF_MODELS_JSON])
-            if (current.any { it.modelId == modelId }) {
-                prefs[Keys.ACTIVE_CUSTOM_CF_MODEL_ID] = modelId
+            val current = readMergedCustomModels(prefs)
+            val found = current.firstOrNull { it.id == customModelId || it.modelId == customModelId }
+            if (found != null) {
+                prefs[Keys.CUSTOM_AI_MODELS_JSON] = CustomAiModelCatalog.encode(current)
+                prefs[Keys.CUSTOM_CF_MODELS_JSON] = "[]"
+                prefs[Keys.ACTIVE_CUSTOM_AI_MODEL_ID] = found.id
+                prefs[Keys.ACTIVE_CUSTOM_CF_MODEL_ID] = ""
                 prefs[Keys.TTS_VOICE_ID] = ""
                 prefs[Keys.TTS_LANGUAGE_MODE] = TtsLanguageMode.AUTO.key
                 prefs[Keys.TTS_LANGUAGE_CODE] = ""
@@ -104,39 +139,62 @@ class SettingsRepository(private val context: Context) {
         }
     }
 
-    suspend fun addCustomCloudflareModel(model: CustomCloudflareModel, selectImmediately: Boolean = true) {
-        if (!CustomCloudflareModelCatalog.isValidModelId(model.modelId)) return
+    suspend fun upsertCustomModel(model: CustomAiModel, selectImmediately: Boolean = true) {
+        if (!CustomAiModelCatalog.isValidModelId(model.modelId, model.protocol)) return
+        if (!CustomAiModelCatalog.isValidEndpointForProtocol(model.effectiveBaseUrl, model.protocol)) return
         context.onyxSettingsStore.edit { prefs ->
-            val current = CustomCloudflareModelCatalog.decode(prefs[Keys.CUSTOM_CF_MODELS_JSON])
+            val current = readMergedCustomModels(prefs)
             val clean = model.copy(
                 modelId = model.modelId.trim(),
                 displayName = model.displayName.trim().ifBlank {
-                    CustomCloudflareModelCatalog.deriveDisplayName(model.modelId)
-                }
+                    CustomAiModelCatalog.deriveDisplayName(model.modelId)
+                },
+                baseUrl = model.effectiveBaseUrl
             )
-            val updated = current.filterNot { it.modelId.equals(clean.modelId, ignoreCase = true) } + clean
-            prefs[Keys.CUSTOM_CF_MODELS_JSON] = CustomCloudflareModelCatalog.encode(updated)
+            val updated = current.filterNot { it.id == clean.id } + clean
+            prefs[Keys.CUSTOM_AI_MODELS_JSON] = CustomAiModelCatalog.encode(updated)
+            prefs[Keys.CUSTOM_CF_MODELS_JSON] = "[]"
             if (selectImmediately) {
-                prefs[Keys.ACTIVE_CUSTOM_CF_MODEL_ID] = clean.modelId
-            }
-        }
-    }
-
-    suspend fun removeCustomCloudflareModel(modelId: String) {
-        context.onyxSettingsStore.edit { prefs ->
-            val current = CustomCloudflareModelCatalog.decode(prefs[Keys.CUSTOM_CF_MODELS_JSON])
-            val updated = current.filterNot { it.modelId == modelId }
-            prefs[Keys.CUSTOM_CF_MODELS_JSON] = CustomCloudflareModelCatalog.encode(updated)
-            if (prefs[Keys.ACTIVE_CUSTOM_CF_MODEL_ID] == modelId) {
+                prefs[Keys.ACTIVE_CUSTOM_AI_MODEL_ID] = clean.id
                 prefs[Keys.ACTIVE_CUSTOM_CF_MODEL_ID] = ""
             }
         }
     }
 
-    suspend fun updateThinkingLevel(model: AiModelOption, level: ThinkingLevelOption) {
-        val valid = model.clampThinking(level)
+    suspend fun removeCustomModel(customModelId: String) {
+        context.onyxSettingsStore.edit { prefs ->
+            val current = readMergedCustomModels(prefs)
+            val updated = current.filterNot { it.id == customModelId || it.modelId == customModelId }
+            prefs[Keys.CUSTOM_AI_MODELS_JSON] = CustomAiModelCatalog.encode(updated)
+            prefs[Keys.CUSTOM_CF_MODELS_JSON] = "[]"
+            if (prefs[Keys.ACTIVE_CUSTOM_AI_MODEL_ID] == customModelId ||
+                prefs[Keys.ACTIVE_CUSTOM_CF_MODEL_ID] == customModelId
+            ) {
+                prefs[Keys.ACTIVE_CUSTOM_AI_MODEL_ID] = ""
+                prefs[Keys.ACTIVE_CUSTOM_CF_MODEL_ID] = ""
+            }
+        }
+    }
+
+    // Legacy Cloudflare helpers mapped cleanly onto the unified multi-source store
+    suspend fun selectCustomCloudflareModel(modelId: String) = selectCustomModel(modelId)
+
+    suspend fun addCustomCloudflareModel(model: CustomCloudflareModel, selectImmediately: Boolean = true) {
+        upsertCustomModel(CustomAiModelCatalog.fromLegacyCloudflare(model), selectImmediately)
+    }
+
+    suspend fun removeCustomCloudflareModel(modelId: String) = removeCustomModel(modelId)
+
+    suspend fun updateThinkingLevel(model: AiModelOption, level: ThinkingLevelOption, isCustom: Boolean = false) {
+        val valid = if (isCustom) level else model.clampThinking(level)
         context.onyxSettingsStore.edit { prefs ->
             prefs[Keys.THINKING_LEVEL] = valid.key
+        }
+    }
+
+    suspend fun updateGoogleSearchGrounding(enabled: Boolean) {
+        context.onyxSettingsStore.edit { prefs ->
+            prefs[Keys.GOOGLE_SEARCH_GROUNDING] = enabled
         }
     }
 
@@ -162,7 +220,10 @@ class SettingsRepository(private val context: Context) {
         personaId: String,
         systemPrompt: String,
         temperature: Float?,
-        backgroundContinuationEnabled: Boolean
+        topP: Float? = null,
+        maxOutputTokens: Int? = null,
+        googleSearchGroundingEnabled: Boolean = false,
+        backgroundContinuationEnabled: Boolean = true
     ) {
         context.onyxSettingsStore.edit { prefs ->
             prefs[Keys.ACTIVE_PERSONA_ID] = personaId.ifBlank { "default" }
@@ -172,7 +233,32 @@ class SettingsRepository(private val context: Context) {
             } else {
                 prefs[Keys.TEMPERATURE] = temperature.coerceIn(0f, 1.5f)
             }
+            if (topP == null) {
+                prefs.remove(Keys.TOP_P)
+            } else {
+                prefs[Keys.TOP_P] = topP.coerceIn(0.1f, 1.0f)
+            }
+            if (maxOutputTokens == null) {
+                prefs.remove(Keys.MAX_OUTPUT_TOKENS)
+            } else {
+                prefs[Keys.MAX_OUTPUT_TOKENS] = maxOutputTokens.coerceIn(512, 65_536)
+            }
+            prefs[Keys.GOOGLE_SEARCH_GROUNDING] = googleSearchGroundingEnabled
             prefs[Keys.BACKGROUND_CONTINUATION] = backgroundContinuationEnabled
+        }
+    }
+
+    private fun readMergedCustomModels(prefs: Preferences): List<CustomAiModel> {
+        val modern = CustomAiModelCatalog.decode(prefs[Keys.CUSTOM_AI_MODELS_JSON])
+        val legacy = CustomCloudflareModelCatalog.decode(prefs[Keys.CUSTOM_CF_MODELS_JSON])
+            .map { CustomAiModelCatalog.fromLegacyCloudflare(it) }
+        return buildList {
+            addAll(modern)
+            legacy.forEach { item ->
+                if (none { it.modelId.equals(item.modelId, ignoreCase = true) && it.protocol == item.protocol }) {
+                    add(item)
+                }
+            }
         }
     }
 }

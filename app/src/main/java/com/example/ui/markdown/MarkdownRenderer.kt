@@ -446,6 +446,20 @@ fun OnyxThoughtMarkdownContent(
                             color = bodyColor
                         )
                     }
+                    is MarkdownBlock.CsvTableBlock -> {
+                        Text(
+                            text = "CSV (${block.table.rows.size} rows)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = bodyColor
+                        )
+                    }
+                    is MarkdownBlock.ColorPaletteBlock -> {
+                        Text(
+                            text = "Palette (${block.swatches.size} colors)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = bodyColor
+                        )
+                    }
                     is MarkdownBlock.ImageBlock -> {
                         Text(
                             text = block.alt.ifBlank { block.url },
@@ -806,6 +820,21 @@ private fun MarkdownBlocksColumn(
                         block = block,
                         onViewCode = { onViewCode(block.fallbackCodeBlock) },
                         onDownloadCode = { onDownloadCode(block.fallbackCodeBlock) }
+                    )
+                }
+
+                is MarkdownBlock.CsvTableBlock -> {
+                    OnyxCsvDataTableCard(
+                        block = block,
+                        onViewCode = { onViewCode(block.fallbackCodeBlock) },
+                        onDownloadCode = { onDownloadCode(block.fallbackCodeBlock) }
+                    )
+                }
+
+                is MarkdownBlock.ColorPaletteBlock -> {
+                    OnyxColorPaletteCard(
+                        block = block,
+                        onViewCode = { onViewCode(block.fallbackCodeBlock) }
                     )
                 }
 

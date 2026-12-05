@@ -7,12 +7,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 @Immutable
@@ -24,14 +26,15 @@ data class AudioPlaybackState(
 )
 
 /**
- * Lightweight MediaPlayer controller for playing generated audio/TTS clips inline.
- * Progress polling runs ONLY while audio is actively playing (zero idle battery drain).
+ * Non-blocking MediaPlayer controller for playing generated audio/TTS clips inline.
+ * Uses `prepareAsync()` and off-main-thread file checks so playback never stutters UI frames.
  */
 class AudioPlaybackController {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var mediaPlayer: MediaPlayer? = null
     private var tickerJob: Job? = null
+    private var prepareJob: Job? = null
 
     private val _state = MutableStateFlow(AudioPlaybackState())
     val state: StateFlow<AudioPlaybackState> = _state.asStateFlow()
@@ -54,40 +57,56 @@ class AudioPlaybackController {
         }
 
         stopAndRelease()
-        val file = File(filePath)
-        if (!file.exists()) return
+        prepareJob = scope.launch {
+            val file = withContext(Dispatchers.IO) {
+                File(filePath).takeIf { it.exists() && it.length() > 0L }
+            } ?: return@launch
 
-        runCatching {
-            val mp = MediaPlayer().apply {
-                setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                        .build()
-                )
-                setDataSource(file.absolutePath)
-                setOnCompletionListener {
-                    stopTicker()
-                    _state.value = AudioPlaybackState(
-                        activePath = filePath,
-                        isPlaying = false,
-                        positionMs = 0,
-                        durationMs = it.duration.coerceAtLeast(0)
+            runCatching {
+                val mp = MediaPlayer().apply {
+                    setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build()
                     )
+                    setDataSource(file.absolutePath)
+                    setOnPreparedListener { readyPlayer ->
+                        if (mediaPlayer !== readyPlayer) return@setOnPreparedListener
+                        runCatching { readyPlayer.start() }
+                        _state.value = AudioPlaybackState(
+                            activePath = filePath,
+                            isPlaying = true,
+                            positionMs = 0,
+                            durationMs = readyPlayer.duration.coerceAtLeast(1)
+                        )
+                        startTicker()
+                    }
+                    setOnCompletionListener { donePlayer ->
+                        stopTicker()
+                        _state.value = AudioPlaybackState(
+                            activePath = filePath,
+                            isPlaying = false,
+                            positionMs = 0,
+                            durationMs = donePlayer.duration.coerceAtLeast(0)
+                        )
+                    }
+                    setOnErrorListener { _, _, _ ->
+                        stopAndRelease()
+                        true
+                    }
+                    prepareAsync()
                 }
-                prepare()
-                start()
+                mediaPlayer = mp
+                _state.value = AudioPlaybackState(
+                    activePath = filePath,
+                    isPlaying = true,
+                    positionMs = 0,
+                    durationMs = 1
+                )
+            }.onFailure {
+                stopAndRelease()
             }
-            mediaPlayer = mp
-            _state.value = AudioPlaybackState(
-                activePath = filePath,
-                isPlaying = true,
-                positionMs = 0,
-                durationMs = mp.duration.coerceAtLeast(1)
-            )
-            startTicker()
-        }.onFailure {
-            stopAndRelease()
         }
     }
 
@@ -100,15 +119,21 @@ class AudioPlaybackController {
     }
 
     fun stopAndRelease() {
+        prepareJob?.cancel()
+        prepareJob = null
         stopTicker()
-        runCatching {
-            mediaPlayer?.stop()
-        }
-        runCatching {
-            mediaPlayer?.release()
-        }
+        val mp = mediaPlayer
         mediaPlayer = null
+        if (mp != null) {
+            runCatching { if (mp.isPlaying) mp.stop() }
+            runCatching { mp.release() }
+        }
         _state.value = AudioPlaybackState()
+    }
+
+    fun destroy() {
+        stopAndRelease()
+        scope.cancel()
     }
 
     private fun startTicker() {
@@ -125,7 +150,7 @@ class AudioPlaybackController {
                     positionMs = pos,
                     durationMs = dur.coerceAtLeast(1)
                 )
-                delay(200L)
+                delay(150L)
             }
         }
     }

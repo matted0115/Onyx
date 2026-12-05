@@ -83,7 +83,7 @@ import com.example.data.model.AiModelOption
 import com.example.data.model.AttachmentItem
 import com.example.data.model.AttachmentJsonCodec
 import com.example.data.model.AttachmentType
-import com.example.data.model.CustomCloudflareModel
+import com.example.data.model.CustomAiModel
 import com.example.data.model.CustomCloudflareModelCatalog
 import com.example.data.model.LiveStreamState
 import com.example.data.model.MessageStatus
@@ -109,6 +109,7 @@ import java.io.File
 import java.util.Locale
 
 private const val SYNC_PARSE_LIMIT = 1_600
+private val MESSAGE_WORD_REGEX = Regex("\\s+")
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -230,7 +231,7 @@ fun UserMessageItem(
 fun AssistantMessageItem(
     message: ChatMessageEntity,
     apiKeys: ApiKeysConfig,
-    customCloudflareModels: List<CustomCloudflareModel> = emptyList(),
+    customModels: List<CustomAiModel> = emptyList(),
     liveStream: LiveStreamState?,
     audioPlayback: AudioPlaybackState,
     onRegenerate: () -> Unit,
@@ -271,20 +272,28 @@ fun AssistantMessageItem(
     val matchedBuiltIn = remember(message.modelId) {
         AiModelOption.entries.firstOrNull { it.modelId == message.modelId }
     }
-    val matchedCustomCf = remember(message.modelId, customCloudflareModels) {
-        customCloudflareModels.firstOrNull { it.modelId == message.modelId }
+    val matchedCustom = remember(message.modelId, customModels) {
+        customModels.firstOrNull { it.modelId == message.modelId || it.id == message.modelId }
     }
-    val isAdHocCloudflare = matchedBuiltIn == null &&
-        (matchedCustomCf != null || message.modelId.startsWith("@cf/") || message.modelId.startsWith("@hf/"))
+    val isAdHocCloudflare = matchedBuiltIn == null && matchedCustom == null &&
+        (message.modelId.startsWith("@cf/") || message.modelId.startsWith("@hf/"))
 
     val modelOption = remember(message.modelId) {
         AiModelOption.fromModelId(message.modelId)
     }
-    val effectiveProvider = if (isAdHocCloudflare) ModelProvider.CLOUDFLARE else modelOption.provider
-    val effectiveTask = matchedCustomCf?.task ?: modelOption.task
-    val effectiveSupportsThinking = !isAdHocCloudflare && modelOption.supportsThinking
+    val effectiveProvider = when {
+        matchedCustom != null -> matchedCustom.providerBucket
+        isAdHocCloudflare -> ModelProvider.CLOUDFLARE
+        else -> modelOption.provider
+    }
+    val effectiveTask = matchedCustom?.task ?: modelOption.task
+    val effectiveSupportsThinking = when {
+        matchedCustom != null -> matchedCustom.supportsThinking
+        isAdHocCloudflare -> false
+        else -> modelOption.supportsThinking
+    }
     val modelLabel = when {
-        matchedCustomCf != null -> matchedCustomCf.displayName
+        matchedCustom != null -> matchedCustom.displayName
         isAdHocCloudflare -> CustomCloudflareModelCatalog.deriveDisplayName(message.modelId)
         modelOption == AiModelOption.CUSTOM_OPENAI -> apiKeys.customModelId.ifBlank { modelOption.displayName }
         else -> modelOption.displayName
@@ -349,10 +358,10 @@ fun AssistantMessageItem(
             .fillMaxWidth()
             .then(highlightModifier)
     ) {
-        // Editorial 1-line model provenance bar with provider accent & word/latency metrics
-        val responseWords = remember(effectiveAnswer.length, isGenerating) {
+        // Editorial 1-line model provenance bar with provider accent & live telemetry
+        val responseWords = remember(effectiveAnswer, isGenerating) {
             if (isGenerating || effectiveAnswer.isBlank()) 0
-            else effectiveAnswer.trim().split(Regex("\\s+")).count { it.isNotEmpty() }
+            else effectiveAnswer.trim().split(MESSAGE_WORD_REGEX).count { it.isNotEmpty() }
         }
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -394,11 +403,32 @@ fun AssistantMessageItem(
             }
             Spacer(modifier = Modifier.weight(1f))
             if (isGenerating) {
-                CircularProgressIndicator(
-                    strokeWidth = 1.6.dp,
-                    color = providerAccent,
-                    modifier = Modifier.size(12.dp)
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    val liveStats = if (isLive) {
+                        val tps = liveStream.tokensPerSecond
+                        val ttfb = liveStream.ttfbMs
+                        when {
+                            tps >= 1f -> String.format(Locale.US, "%.0f tok/s", tps)
+                            ttfb != null -> "${ttfb}ms"
+                            else -> ""
+                        }
+                    } else ""
+                    if (liveStats.isNotEmpty()) {
+                        Text(
+                            text = liveStats,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
+                            color = providerAccent.copy(alpha = 0.85f)
+                        )
+                    }
+                    CircularProgressIndicator(
+                        strokeWidth = 1.6.dp,
+                        color = providerAccent,
+                        modifier = Modifier.size(12.dp)
+                    )
+                }
             } else {
                 val metaParts = buildList {
                     if (responseWords > 0) add("$responseWords w")
@@ -678,7 +708,7 @@ fun AssistantMessageItem(
                             copied = true
                         },
                         modifier = Modifier
-                            .size(44.dp)
+                            .size(48.dp)
                             .testTag("copy_message_button")
                     ) {
                         Icon(
@@ -693,7 +723,7 @@ fun AssistantMessageItem(
                 IconButton(
                     onClick = onRegenerate,
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(48.dp)
                         .testTag("regenerate_message_button")
                 ) {
                     Icon(
@@ -708,7 +738,7 @@ fun AssistantMessageItem(
                     IconButton(
                         onClick = { onSelectText(effectiveAnswer) },
                         modifier = Modifier
-                            .size(44.dp)
+                            .size(48.dp)
                             .testTag("select_words_button")
                     ) {
                         Icon(
@@ -722,7 +752,7 @@ fun AssistantMessageItem(
                     IconButton(
                         onClick = { onShareText(effectiveAnswer) },
                         modifier = Modifier
-                            .size(44.dp)
+                            .size(48.dp)
                             .testTag("share_message_button")
                     ) {
                         Icon(
@@ -737,7 +767,7 @@ fun AssistantMessageItem(
                 Box {
                     IconButton(
                         onClick = { overflowExpanded = true },
-                        modifier = Modifier.size(44.dp)
+                        modifier = Modifier.size(48.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.MoreHoriz,
@@ -1064,6 +1094,7 @@ private fun formatSize(bytes: Long): String = when {
 private fun pickAlternateModel(currentProvider: ModelProvider, keys: ApiKeysConfig): AiModelOption? {
     val candidates = listOf(
         AiModelOption.GEMINI_3_8_FLASH,
+        AiModelOption.CLAUDE_SONNET_5_5,
         AiModelOption.CF_LLAMA_3_3_70B_FAST,
         AiModelOption.SARVAM_105B,
         AiModelOption.CUSTOM_OPENAI

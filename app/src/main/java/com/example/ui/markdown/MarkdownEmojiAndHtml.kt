@@ -86,6 +86,7 @@ object MarkdownEmojiAndHtml {
     private val EMOJI_SHORTCODE_REGEX = Regex(""":([a-zA-Z0-9_+-]{1,36}):""")
     private val HTML_ENTITY_REGEX = Regex("""&(#x[0-9a-fA-F]+|#[0-9]+|[a-zA-Z]+);""")
     private val HEX_COLOR_REGEX = Regex("""^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$""")
+    private val BR_TAG_REGEX = Regex("""<br\s*/?>""", RegexOption.IGNORE_CASE)
 
     private val NAMED_ENTITIES: Map<String, String> = mapOf(
         "amp" to "&",
@@ -168,7 +169,7 @@ object MarkdownEmojiAndHtml {
      * Converts HTML `<br>` / `<br/>` tags inside prose or table cells into real newlines.
      */
     fun normalizeLineBreakTags(text: String): String {
-        if ("<br" !in text.lowercase(Locale.US)) return text
-        return text.replace(Regex("""<br\s*/?>""", RegexOption.IGNORE_CASE), "\n")
+        if (!text.contains("<br", ignoreCase = true)) return text
+        return BR_TAG_REGEX.replace(text, "\n")
     }
 }

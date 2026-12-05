@@ -20,6 +20,9 @@ val GeminiBlue = Color(0xFF60A5FA)
 val GeminiBlueBright = Color(0xFF93C5FD)
 val GeminiBlueBg = Color(0xFF0E1F35)
 
+val AnthropicAmber = Color(0xFFD97757)
+val AnthropicAmberBg = Color(0xFF28150D)
+
 val SarvamCoral = Color(0xFFFF7A45)
 val SarvamCoralBg = Color(0xFF28130B)
 
@@ -36,6 +39,9 @@ val SuccessMint = Color(0xFF34D399)
 val SuccessMintBg = Color(0xFF08221A)
 val CrimsonError = Color(0xFFF43F5E)
 val CrimsonErrorBg = Color(0xFF240B13)
+
+// Specular OLED elevation highlight
+val SpecularRim = Color(0x1AFFFFFF)
 
 // High-legibility editorial typography contrast
 val TextPrimary = Color(0xFFF5F7FA)

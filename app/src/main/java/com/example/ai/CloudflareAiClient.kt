@@ -1,6 +1,7 @@
 package com.example.ai
 
 import android.util.Base64
+import com.example.ai.OnyxHttpClient.executeCancellable
 import com.example.data.model.TtsLanguageMode
 import com.example.data.preferences.ApiKeysConfig
 import kotlinx.coroutines.Dispatchers
@@ -70,6 +71,8 @@ object CloudflareAiClient {
         modelId: String,
         messages: List<OpenAiChatMessage>,
         temperature: Float? = null,
+        topP: Float? = null,
+        maxOutputTokens: Int? = null,
         onDelta: (thoughtChunk: String, answerChunk: String) -> Unit
     ) = withContext(Dispatchers.IO) {
         val (cleanAcc, cleanTok) = requireCredentials(accountId, apiToken)
@@ -92,15 +95,17 @@ object CloudflareAiClient {
         }
 
         try {
-            executeOpenAiCompatChat(cleanAcc, cleanTok, modelId, messages, temperature, routedDelta)
+            executeOpenAiCompatChat(
+                cleanAcc, cleanTok, modelId, messages, temperature, topP, maxOutputTokens, routedDelta
+            )
+            splitter.flush()
         } catch (e: ProviderHttpException) {
             if (!emittedAny && (e.code == 400 || e.code == 404 || e.code == 422)) {
                 executeDirectRunChat(cleanAcc, cleanTok, modelId, messages, routedDelta)
+                splitter.flush()
             } else {
                 throw e
             }
-        } finally {
-            splitter.flush()
         }
     }
 
@@ -110,6 +115,8 @@ object CloudflareAiClient {
         modelId: String,
         messages: List<OpenAiChatMessage>,
         temperature: Float?,
+        topP: Float?,
+        maxOutputTokens: Int?,
         onDelta: (String, String) -> Unit
     ) {
         val msgArray = buildMessagesJson(messages)
@@ -117,9 +124,9 @@ object CloudflareAiClient {
             put("model", modelId)
             put("messages", msgArray)
             put("stream", true)
-            if (temperature != null) {
-                put("temperature", temperature.toDouble())
-            }
+            if (temperature != null) put("temperature", temperature.toDouble())
+            if (topP != null) put("top_p", topP.toDouble())
+            if (maxOutputTokens != null) put("max_tokens", maxOutputTokens)
         }
 
         val request = Request.Builder()
@@ -129,46 +136,41 @@ object CloudflareAiClient {
             .post(payload.toString().toRequestBody(JSON_MEDIA))
             .build()
 
-        val call = OnyxHttpClient.shared.newCall(request)
-        try {
-            call.execute().use { response ->
-                val body = response.body
-                if (!response.isSuccessful) {
-                    val rawErr = body?.string().orEmpty()
-                    throw ProviderHttpException(response.code, parseError(rawErr, response.code))
+        OnyxHttpClient.shared.newCall(request).executeCancellable().use { response ->
+            val body = response.body
+            if (!response.isSuccessful) {
+                val rawErr = body?.string().orEmpty()
+                throw ProviderHttpException(response.code, parseError(rawErr, response.code))
+            }
+            val contentType = response.header("Content-Type").orEmpty()
+            if (contentType.contains("application/json", ignoreCase = true)) {
+                val raw = body?.string().orEmpty()
+                extractTextFromJsonResponse(raw)?.let { (thought, answer) ->
+                    if (thought.isNotEmpty() || answer.isNotEmpty()) onDelta(thought, answer)
                 }
-                val contentType = response.header("Content-Type").orEmpty()
-                if (contentType.contains("application/json", ignoreCase = true)) {
-                    val raw = body?.string().orEmpty()
-                    extractTextFromJsonResponse(raw)?.let { (thought, answer) ->
-                        if (thought.isNotEmpty() || answer.isNotEmpty()) onDelta(thought, answer)
-                    }
-                    return
-                }
-                val source = body?.source() ?: throw IOException("Empty stream from Cloudflare AI.")
-                while (!source.exhausted()) {
-                    currentCoroutineContext().ensureActive()
-                    val line = source.readUtf8Line() ?: break
-                    if (!line.startsWith("data:")) continue
-                    val data = line.removePrefix("data:").trim()
-                    if (data.isEmpty() || data == "[DONE]") continue
+                return
+            }
+            val source = body?.source() ?: throw IOException("Empty stream from Cloudflare AI.")
+            while (!source.exhausted()) {
+                currentCoroutineContext().ensureActive()
+                val line = source.readUtf8Line() ?: break
+                if (!line.startsWith("data:")) continue
+                val data = line.removePrefix("data:").trim()
+                if (data.isEmpty() || data == "[DONE]") continue
 
-                    val obj = runCatching { JSONObject(data) }.getOrNull() ?: continue
-                    val choices = obj.optJSONArray("choices")
-                    if (choices != null && choices.length() > 0) {
-                        val delta = choices.optJSONObject(0)?.optJSONObject("delta") ?: continue
-                        val thought = delta.optNullableString("reasoning_content")
-                            .ifEmpty { delta.optNullableString("reasoning") }
-                        val answer = delta.optNullableString("content")
-                        if (thought.isNotEmpty() || answer.isNotEmpty()) onDelta(thought, answer)
-                    } else {
-                        val responseChunk = obj.optNullableString("response")
-                        if (responseChunk.isNotEmpty()) onDelta("", responseChunk)
-                    }
+                val obj = runCatching { JSONObject(data) }.getOrNull() ?: continue
+                val choices = obj.optJSONArray("choices")
+                if (choices != null && choices.length() > 0) {
+                    val delta = choices.optJSONObject(0)?.optJSONObject("delta") ?: continue
+                    val thought = delta.optNullableString("reasoning_content")
+                        .ifEmpty { delta.optNullableString("reasoning") }
+                    val answer = delta.optNullableString("content")
+                    if (thought.isNotEmpty() || answer.isNotEmpty()) onDelta(thought, answer)
+                } else {
+                    val responseChunk = obj.optNullableString("response")
+                    if (responseChunk.isNotEmpty()) onDelta("", responseChunk)
                 }
             }
-        } finally {
-            call.cancel()
         }
     }
 
@@ -212,40 +214,35 @@ object CloudflareAiClient {
             .post(innerPayload.toString().toRequestBody(JSON_MEDIA))
             .build()
 
-        val call = OnyxHttpClient.shared.newCall(request)
-        try {
-            call.execute().use { response ->
-                val body = response.body
-                if (!response.isSuccessful) {
-                    val rawErr = body?.string().orEmpty()
-                    throw ProviderHttpException(response.code, parseError(rawErr, response.code))
-                }
-                val contentType = response.header("Content-Type").orEmpty()
-                if (contentType.contains("text/event-stream", ignoreCase = true)) {
-                    val source = body?.source() ?: throw IOException("Empty stream from Cloudflare AI.")
-                    while (!source.exhausted()) {
-                        currentCoroutineContext().ensureActive()
-                        val line = source.readUtf8Line() ?: break
-                        if (!line.startsWith("data:")) continue
-                        val data = line.removePrefix("data:").trim()
-                        if (data.isEmpty() || data == "[DONE]") continue
-                        val obj = runCatching { JSONObject(data) }.getOrNull() ?: continue
-                        val text = obj.optNullableString("response")
-                            .ifEmpty {
-                                obj.optJSONArray("choices")?.optJSONObject(0)
-                                    ?.optJSONObject("delta")?.optNullableString("content").orEmpty()
-                            }
-                        if (text.isNotEmpty()) onDelta("", text)
-                    }
-                } else {
-                    val raw = body?.string().orEmpty()
-                    val (thought, answer) = extractTextFromJsonResponse(raw)
-                        ?: throw IOException("Unexpected response from Cloudflare AI.")
-                    if (thought.isNotEmpty() || answer.isNotEmpty()) onDelta(thought, answer)
-                }
+        OnyxHttpClient.shared.newCall(request).executeCancellable().use { response ->
+            val body = response.body
+            if (!response.isSuccessful) {
+                val rawErr = body?.string().orEmpty()
+                throw ProviderHttpException(response.code, parseError(rawErr, response.code))
             }
-        } finally {
-            call.cancel()
+            val contentType = response.header("Content-Type").orEmpty()
+            if (contentType.contains("text/event-stream", ignoreCase = true)) {
+                val source = body?.source() ?: throw IOException("Empty stream from Cloudflare AI.")
+                while (!source.exhausted()) {
+                    currentCoroutineContext().ensureActive()
+                    val line = source.readUtf8Line() ?: break
+                    if (!line.startsWith("data:")) continue
+                    val data = line.removePrefix("data:").trim()
+                    if (data.isEmpty() || data == "[DONE]") continue
+                    val obj = runCatching { JSONObject(data) }.getOrNull() ?: continue
+                    val text = obj.optNullableString("response")
+                        .ifEmpty {
+                            obj.optJSONArray("choices")?.optJSONObject(0)
+                                ?.optJSONObject("delta")?.optNullableString("content").orEmpty()
+                        }
+                    if (text.isNotEmpty()) onDelta("", text)
+                }
+            } else {
+                val raw = body?.string().orEmpty()
+                val (thought, answer) = extractTextFromJsonResponse(raw)
+                    ?: throw IOException("Unexpected response from Cloudflare AI.")
+                if (thought.isNotEmpty() || answer.isNotEmpty()) onDelta(thought, answer)
+            }
         }
     }
 
@@ -897,7 +894,8 @@ object CloudflareAiClient {
         rawJson: String,
         apiToken: String,
         expectedKind: MediaKind,
-        onStatus: (String) -> Unit
+        onStatus: (String) -> Unit,
+        depth: Int = 0
     ): Pair<ByteArray, String> {
         val root = JSONObject(rawJson)
         val result = root.optJSONObject("result") ?: root
@@ -906,7 +904,7 @@ object CloudflareAiClient {
         val pollUrl = result.optNullableString("poll_url")
             .ifEmpty { result.optNullableString("status_url") }
             .ifEmpty { nestedOutput?.optNullableString("poll_url").orEmpty() }
-        if (pollUrl.isNotBlank() && isSafePublicHttpsUrl(pollUrl)) {
+        if (depth < 2 && pollUrl.isNotBlank() && isSafePublicHttpsUrl(pollUrl)) {
             onStatus("Waiting for Cloudflare job to finish…")
             repeat(24) {
                 currentCoroutineContext().ensureActive()
@@ -923,7 +921,7 @@ object CloudflareAiClient {
                     .ifEmpty { pollObj.optJSONObject("result")?.optNullableString("status").orEmpty() }
                     .lowercase(Locale.US)
                 if (status in setOf("completed", "succeeded", "ready", "done")) {
-                    return parseMediaFromJson(pollRaw, apiToken, expectedKind, onStatus)
+                    return parseMediaFromJson(pollRaw, apiToken, expectedKind, onStatus, depth + 1)
                 }
                 if (status in setOf("failed", "error", "cancelled")) {
                     throw IOException("Cloudflare generation job failed.")
@@ -939,18 +937,13 @@ object CloudflareAiClient {
             }
             onStatus("Downloading generated media…")
             val dlReq = Request.Builder().url(mediaUrl).get().build()
-            val dlCall = OnyxHttpClient.shared.newCall(dlReq)
-            try {
-                dlCall.execute().use { resp ->
-                    if (!resp.isSuccessful) {
-                        throw IOException("Failed to download generated media (HTTP ${resp.code}).")
-                    }
-                    val bytes = resp.body?.bytes() ?: throw IOException("Downloaded media was empty.")
-                    val mime = resp.header("Content-Type")?.substringBefore(';').orEmpty()
-                    return bytes to mime
+            OnyxHttpClient.shared.newCall(dlReq).executeCancellable().use { resp ->
+                if (!resp.isSuccessful) {
+                    throw IOException("Failed to download generated media (HTTP ${resp.code}).")
                 }
-            } finally {
-                dlCall.cancel()
+                val bytes = resp.body?.bytes() ?: throw IOException("Downloaded media was empty.")
+                val mime = resp.header("Content-Type")?.substringBefore(';').orEmpty()
+                return bytes to mime
             }
         }
 
@@ -1170,14 +1163,16 @@ object CloudflareAiClient {
 }
 
 /**
- * Streaming splitter that cleanly routes `<think>...</think>` blocks emitted by Qwen QwQ / Qwen 3
- * into the collapsible thought accordion without leaking raw tags into the main answer.
+ * Streaming splitter that cleanly routes `<think>...</think>`, `<thought>...</thought>`,
+ * and `<reasoning>...</reasoning>` blocks (case-insensitive) emitted by reasoning models
+ * into the collapsible thought accordion without leaking raw tags or leading blank lines.
  */
 internal class ThinkTagStreamSplitter(
     private val emit: (thoughtChunk: String, answerChunk: String) -> Unit
 ) {
     private val buffer = StringBuilder()
-    private var inThink = false
+    private var activeCloseTag: String? = null
+    private var trimLeadingAnswerNewlines = false
 
     fun push(chunk: String) {
         if (chunk.isEmpty()) return
@@ -1192,14 +1187,38 @@ internal class ThinkTagStreamSplitter(
     private fun drain(finalFlush: Boolean) {
         while (buffer.isNotEmpty()) {
             val text = buffer.toString()
-            if (!inThink) {
-                val openIdx = text.indexOf(OPEN_TAG)
-                if (openIdx >= 0) {
-                    if (openIdx > 0) emit("", text.substring(0, openIdx))
-                    buffer.delete(0, openIdx + OPEN_TAG.length)
-                    inThink = true
+            val lower = text.lowercase(Locale.US)
+            val closeTag = activeCloseTag
+            if (closeTag == null) {
+                if (trimLeadingAnswerNewlines) {
+                    var skip = 0
+                    while (skip < text.length && (text[skip] == '\n' || text[skip] == '\r')) {
+                        skip++
+                    }
+                    if (skip > 0) {
+                        buffer.delete(0, skip)
+                        continue
+                    }
+                    if (text.isNotEmpty()) {
+                        trimLeadingAnswerNewlines = false
+                    }
+                }
+
+                var bestIdx = -1
+                var bestPair: Pair<String, String>? = null
+                for (pair in TAG_PAIRS) {
+                    val idx = lower.indexOf(pair.first)
+                    if (idx >= 0 && (bestIdx < 0 || idx < bestIdx)) {
+                        bestIdx = idx
+                        bestPair = pair
+                    }
+                }
+                if (bestIdx >= 0 && bestPair != null) {
+                    if (bestIdx > 0) emit("", text.substring(0, bestIdx))
+                    buffer.delete(0, bestIdx + bestPair.first.length)
+                    activeCloseTag = bestPair.second
                 } else {
-                    val keep = if (finalFlush) 0 else partialTagSuffixLength(text, OPEN_TAG)
+                    val keep = if (finalFlush) 0 else maxPartialSuffix(lower, OPEN_TAGS)
                     val emitLen = text.length - keep
                     if (emitLen > 0) {
                         emit("", text.substring(0, emitLen))
@@ -1209,13 +1228,14 @@ internal class ThinkTagStreamSplitter(
                     }
                 }
             } else {
-                val closeIdx = text.indexOf(CLOSE_TAG)
+                val closeIdx = lower.indexOf(closeTag)
                 if (closeIdx >= 0) {
                     if (closeIdx > 0) emit(text.substring(0, closeIdx), "")
-                    buffer.delete(0, closeIdx + CLOSE_TAG.length)
-                    inThink = false
+                    buffer.delete(0, closeIdx + closeTag.length)
+                    activeCloseTag = null
+                    trimLeadingAnswerNewlines = true
                 } else {
-                    val keep = if (finalFlush) 0 else partialTagSuffixLength(text, CLOSE_TAG)
+                    val keep = if (finalFlush) 0 else partialTagSuffixLength(lower, closeTag)
                     val emitLen = text.length - keep
                     if (emitLen > 0) {
                         emit(text.substring(0, emitLen), "")
@@ -1228,16 +1248,29 @@ internal class ThinkTagStreamSplitter(
         }
     }
 
-    private fun partialTagSuffixLength(text: String, tag: String): Int {
-        val maxCheck = minOf(text.length, tag.length - 1)
+    private fun maxPartialSuffix(lowerText: String, tags: List<String>): Int {
+        var best = 0
+        for (tag in tags) {
+            val len = partialTagSuffixLength(lowerText, tag)
+            if (len > best) best = len
+        }
+        return best
+    }
+
+    private fun partialTagSuffixLength(lowerText: String, tag: String): Int {
+        val maxCheck = minOf(lowerText.length, tag.length - 1)
         for (len in maxCheck downTo 1) {
-            if (text.endsWith(tag.substring(0, len))) return len
+            if (lowerText.endsWith(tag.substring(0, len))) return len
         }
         return 0
     }
 
     companion object {
-        private const val OPEN_TAG = "<think>"
-        private const val CLOSE_TAG = "</think>"
+        private val TAG_PAIRS = listOf(
+            "<think>" to "</think>",
+            "<thought>" to "</thought>",
+            "<reasoning>" to "</reasoning>"
+        )
+        private val OPEN_TAGS = TAG_PAIRS.map { it.first }
     }
 }

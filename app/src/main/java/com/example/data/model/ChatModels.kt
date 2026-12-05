@@ -6,6 +6,7 @@ import org.json.JSONObject
 
 enum class ModelProvider(val label: String) {
     GEMINI("Gemini"),
+    ANTHROPIC("Anthropic"),
     SARVAM("Sarvam AI"),
     CLOUDFLARE("Cloudflare AI"),
     CUSTOM("Custom API")
@@ -105,25 +106,11 @@ data class CustomCloudflareModel(
 object CustomCloudflareModelCatalog {
     private val MODEL_SLUG_REGEX = Regex("^@?[a-zA-Z0-9._-]+/[a-zA-Z0-9._/-]{1,120}$")
 
-    /**
-     * Additional verified, active, non-deprecated free-tier native `@cf/` models
-     * users can add in 1 tap on top of the built-in free Cloudflare catalog.
-     */
     val quickAddPresets: List<CustomCloudflareModel> = listOf(
         CustomCloudflareModel(
             modelId = "@cf/meta/llama-3.1-8b-instruct-fast",
             displayName = "Llama 3.1 8B Fast",
             task = ModelTask.CHAT
-        ),
-        CustomCloudflareModel(
-            modelId = "@cf/google/gemma-3-12b-it",
-            displayName = "Gemma 3 12B",
-            task = ModelTask.CHAT
-        ),
-        CustomCloudflareModel(
-            modelId = "@cf/stabilityai/stable-diffusion-xl-base-1.0",
-            displayName = "SDXL Base 1.0",
-            task = ModelTask.TEXT_TO_IMAGE
         ),
         CustomCloudflareModel(
             modelId = "@cf/leonardo/phoenix-1.0",
@@ -285,9 +272,11 @@ object TtsCatalog {
     )
 
     fun voicesFor(settings: ChatSettings): List<TtsVoiceOption> {
-        val custom = settings.activeCustomCloudflareModel
+        val custom = settings.activeCustomModel
         if (custom != null) {
             return when {
+                custom.protocol == ApiProtocol.GEMINI -> geminiVoices
+                custom.protocol == ApiProtocol.SARVAM -> sarvamVoices
                 custom.modelId.contains("aura", ignoreCase = true) -> cloudflareAuraVoices
                 else -> emptyList()
             }
@@ -301,10 +290,11 @@ object TtsCatalog {
     }
 
     fun languagesFor(settings: ChatSettings): List<TtsLanguageOption> {
-        val custom = settings.activeCustomCloudflareModel
+        val custom = settings.activeCustomModel
         if (custom != null) {
             return when {
                 settings.effectiveTask == ModelTask.TRANSLATION -> translationLanguages
+                custom.protocol == ApiProtocol.SARVAM -> sarvamLanguages
                 custom.modelId.contains("melotts", ignoreCase = true) -> meloLanguages
                 else -> globalLanguages
             }
@@ -333,7 +323,7 @@ enum class AiModelOption(
     val supportedThinkingLevels: List<ThinkingLevelOption>,
     val defaultThinkingLevel: ThinkingLevelOption
 ) {
-    // --- Verified Free-Tier Google AI Studio Chat & Reasoning Models ---
+    // --- Google AI Studio / Gemini Chat & Reasoning Models ---
     GEMINI_3_8_FLASH(
         modelId = "gemini-3.8-flash",
         displayName = "Gemini 3.8 Flash",
@@ -341,7 +331,7 @@ enum class AiModelOption(
         tierBadge = "Flagship",
         subtitle = "Fast all-around model for writing, coding, vision & reasoning.",
         bestFor = "Daily chat, debugging code, analyzing photos & long docs",
-        specChips = listOf("Free tier", "Vision", "Fast"),
+        specChips = listOf("Search Grounding", "Vision", "Fast"),
         provider = ModelProvider.GEMINI,
         capability = ModelCapability.CHAT,
         task = ModelTask.CHAT,
@@ -360,7 +350,7 @@ enum class AiModelOption(
         tierBadge = "Deep Think",
         subtitle = "1M-context reasoning engine built for complex architecture & math.",
         bestFor = "Complex architecture, math, multi-file code & deep analysis",
-        specChips = listOf("Free tier", "1M context", "Vision"),
+        specChips = listOf("1M Context", "Deep Think", "Vision"),
         provider = ModelProvider.GEMINI,
         capability = ModelCapability.CHAT,
         task = ModelTask.CHAT,
@@ -373,6 +363,25 @@ enum class AiModelOption(
         ),
         defaultThinkingLevel = ThinkingLevelOption.MEDIUM
     ),
+    GEMINI_3_1_PRO(
+        modelId = "gemini-3.1-pro",
+        displayName = "Gemini 3.1 Pro",
+        shortName = "3.1 Pro",
+        tierBadge = "Pro",
+        subtitle = "High-precision frontier reasoning model for coding & structured research.",
+        bestFor = "Large refactors, deep research, multi-step proofs & system design",
+        specChips = listOf("Frontier", "Reasoning", "Vision"),
+        provider = ModelProvider.GEMINI,
+        capability = ModelCapability.CHAT,
+        task = ModelTask.CHAT,
+        supportsImageInput = true,
+        supportedThinkingLevels = listOf(
+            ThinkingLevelOption.LOW,
+            ThinkingLevelOption.MEDIUM,
+            ThinkingLevelOption.HIGH
+        ),
+        defaultThinkingLevel = ThinkingLevelOption.MEDIUM
+    ),
     GEMINI_3_5_FLASH_LITE(
         modelId = "gemini-3.5-flash-lite",
         displayName = "Gemini 3.5 Flash-Lite",
@@ -380,7 +389,7 @@ enum class AiModelOption(
         tierBadge = "Ultra-Fast",
         subtitle = "Instant, lightweight answers with minimal latency and quota use.",
         bestFor = "Quick lookups, summaries, edits & high-volume chats",
-        specChips = listOf("Free tier", "Low latency", "Vision"),
+        specChips = listOf("Low Latency", "Vision", "Efficient"),
         provider = ModelProvider.GEMINI,
         capability = ModelCapability.CHAT,
         task = ModelTask.CHAT,
@@ -393,6 +402,45 @@ enum class AiModelOption(
         ),
         defaultThinkingLevel = ThinkingLevelOption.MINIMAL
     ),
+    GEMINI_2_5_FLASH(
+        modelId = "gemini-2.5-flash",
+        displayName = "Gemini 2.5 Flash",
+        shortName = "2.5 Flash",
+        tierBadge = "Stable",
+        subtitle = "Proven, reliable Gemini 2.5 Flash with thinking & multimodal input.",
+        bestFor = "Guaranteed compatibility across all Google AI Studio keys",
+        specChips = listOf("Stable", "Vision", "Search"),
+        provider = ModelProvider.GEMINI,
+        capability = ModelCapability.CHAT,
+        task = ModelTask.CHAT,
+        supportsImageInput = true,
+        supportedThinkingLevels = listOf(
+            ThinkingLevelOption.OFF,
+            ThinkingLevelOption.LOW,
+            ThinkingLevelOption.MEDIUM,
+            ThinkingLevelOption.HIGH
+        ),
+        defaultThinkingLevel = ThinkingLevelOption.LOW
+    ),
+    GEMINI_2_5_PRO(
+        modelId = "gemini-2.5-pro",
+        displayName = "Gemini 2.5 Pro",
+        shortName = "2.5 Pro",
+        tierBadge = "Stable Pro",
+        subtitle = "Battle-tested Gemini 2.5 Pro for coding, math, and long documents.",
+        bestFor = "Reliable deep analysis, PDFs, codebases & technical writing",
+        specChips = listOf("Stable Pro", "1M Context", "Vision"),
+        provider = ModelProvider.GEMINI,
+        capability = ModelCapability.CHAT,
+        task = ModelTask.CHAT,
+        supportsImageInput = true,
+        supportedThinkingLevels = listOf(
+            ThinkingLevelOption.LOW,
+            ThinkingLevelOption.MEDIUM,
+            ThinkingLevelOption.HIGH
+        ),
+        defaultThinkingLevel = ThinkingLevelOption.MEDIUM
+    ),
     GEMMA_4_31B(
         modelId = "gemma-4-31b-it",
         displayName = "Gemma 4 31B",
@@ -400,7 +448,7 @@ enum class AiModelOption(
         tierBadge = "Open 31B",
         subtitle = "Open 31B multimodal model with 256K context & vision.",
         bestFor = "Creative writing, open-model reasoning & photo understanding",
-        specChips = listOf("Free tier", "256K ctx", "Open 31B"),
+        specChips = listOf("256K Ctx", "Open 31B", "Vision"),
         provider = ModelProvider.GEMINI,
         capability = ModelCapability.CHAT,
         task = ModelTask.CHAT,
@@ -420,7 +468,7 @@ enum class AiModelOption(
         tierBadge = "Spatial",
         subtitle = "Embodied reasoning specialist for physical-world & spatial tasks.",
         bestFor = "3D spatial layout, step-by-step physical planning & visual scenes",
-        specChips = listOf("Free tier", "Spatial", "Vision"),
+        specChips = listOf("Spatial", "Vision", "Reasoning"),
         provider = ModelProvider.GEMINI,
         capability = ModelCapability.CHAT,
         task = ModelTask.CHAT,
@@ -430,6 +478,89 @@ enum class AiModelOption(
             ThinkingLevelOption.LOW,
             ThinkingLevelOption.MEDIUM,
             ThinkingLevelOption.HIGH
+        ),
+        defaultThinkingLevel = ThinkingLevelOption.MEDIUM
+    ),
+
+    // --- Native Anthropic Claude Models (Messages API + Extended Thinking) ---
+    CLAUDE_SONNET_5_5(
+        modelId = "claude-sonnet-5-5",
+        displayName = "Claude Sonnet 5.5",
+        shortName = "Sonnet 5.5",
+        tierBadge = "Claude",
+        subtitle = "Balanced, high-craft Anthropic model for coding, writing & vision.",
+        bestFor = "Software engineering, nuanced prose, refactoring & visual analysis",
+        specChips = listOf("Extended Think", "Vision", "Native SSE"),
+        provider = ModelProvider.ANTHROPIC,
+        capability = ModelCapability.CHAT,
+        task = ModelTask.CHAT,
+        supportsImageInput = true,
+        supportedThinkingLevels = listOf(
+            ThinkingLevelOption.OFF,
+            ThinkingLevelOption.LOW,
+            ThinkingLevelOption.MEDIUM,
+            ThinkingLevelOption.HIGH
+        ),
+        defaultThinkingLevel = ThinkingLevelOption.LOW
+    ),
+    CLAUDE_OPUS_5_5(
+        modelId = "claude-opus-5-5",
+        displayName = "Claude Opus 5.5",
+        shortName = "Opus 5.5",
+        tierBadge = "Flagship",
+        subtitle = "Anthropic flagship for deep architecture, judgment & complex code.",
+        bestFor = "Hardest systems architecture, multi-step planning & deep synthesis",
+        specChips = listOf("Deep Think", "Vision", "Flagship"),
+        provider = ModelProvider.ANTHROPIC,
+        capability = ModelCapability.CHAT,
+        task = ModelTask.CHAT,
+        supportsImageInput = true,
+        supportedThinkingLevels = listOf(
+            ThinkingLevelOption.OFF,
+            ThinkingLevelOption.LOW,
+            ThinkingLevelOption.MEDIUM,
+            ThinkingLevelOption.HIGH,
+            ThinkingLevelOption.XHIGH
+        ),
+        defaultThinkingLevel = ThinkingLevelOption.MEDIUM
+    ),
+    CLAUDE_HAIKU_5_5(
+        modelId = "claude-haiku-5-5",
+        displayName = "Claude Haiku 5.5",
+        shortName = "Haiku 5.5",
+        tierBadge = "Fast",
+        subtitle = "Ultra-responsive Claude model built for speed and crisp formatting.",
+        bestFor = "Instant answers, fast code snippets, extraction & daily chats",
+        specChips = listOf("Ultra-Fast", "Vision", "Low Cost"),
+        provider = ModelProvider.ANTHROPIC,
+        capability = ModelCapability.CHAT,
+        task = ModelTask.CHAT,
+        supportsImageInput = true,
+        supportedThinkingLevels = listOf(
+            ThinkingLevelOption.OFF,
+            ThinkingLevelOption.LOW,
+            ThinkingLevelOption.MEDIUM
+        ),
+        defaultThinkingLevel = ThinkingLevelOption.OFF
+    ),
+    CLAUDE_FABLE_5_2(
+        modelId = "claude-fable-5-2",
+        displayName = "Claude Fable 5.2",
+        shortName = "Fable 5.2",
+        tierBadge = "Frontier",
+        subtitle = "Long-horizon frontier reasoning tier for open-ended hard problems.",
+        bestFor = "Research synthesis, novel algorithms & extended reasoning chains",
+        specChips = listOf("Max Think", "Vision", "Frontier"),
+        provider = ModelProvider.ANTHROPIC,
+        capability = ModelCapability.CHAT,
+        task = ModelTask.CHAT,
+        supportsImageInput = true,
+        supportedThinkingLevels = listOf(
+            ThinkingLevelOption.OFF,
+            ThinkingLevelOption.LOW,
+            ThinkingLevelOption.MEDIUM,
+            ThinkingLevelOption.HIGH,
+            ThinkingLevelOption.XHIGH
         ),
         defaultThinkingLevel = ThinkingLevelOption.MEDIUM
     ),
@@ -476,7 +607,7 @@ enum class AiModelOption(
         defaultThinkingLevel = ThinkingLevelOption.OFF
     ),
 
-    // --- Verified Free-Tier Native Cloudflare Workers AI: Chat, Reasoning & Code ---
+    // --- Native Cloudflare Workers AI: Chat, Reasoning & Code ---
     CF_LLAMA_3_3_70B_FAST(
         modelId = "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
         displayName = "Llama 3.3 70B Fast",
@@ -504,6 +635,21 @@ enum class AiModelOption(
         capability = ModelCapability.CHAT,
         task = ModelTask.CHAT,
         supportsImageInput = true,
+        supportedThinkingLevels = emptyList(),
+        defaultThinkingLevel = ThinkingLevelOption.LOW
+    ),
+    CF_DEEPSEEK_R1_32B(
+        modelId = "@cf/deepseek-ai/deepseek-r1-distill-qwen-32b",
+        displayName = "DeepSeek R1 32B",
+        shortName = "DeepSeek R1",
+        tierBadge = "Free · Think",
+        subtitle = "DeepSeek R1 distilled 32B chain-of-thought reasoning on Workers AI.",
+        bestFor = "Math proofs, algorithmic puzzles & step-by-step logic",
+        specChips = listOf("Free Neurons", "R1 Thinking", "32B"),
+        provider = ModelProvider.CLOUDFLARE,
+        capability = ModelCapability.CHAT,
+        task = ModelTask.CHAT,
+        supportsImageInput = false,
         supportedThinkingLevels = emptyList(),
         defaultThinkingLevel = ThinkingLevelOption.LOW
     ),
@@ -567,8 +713,23 @@ enum class AiModelOption(
         supportedThinkingLevels = emptyList(),
         defaultThinkingLevel = ThinkingLevelOption.LOW
     ),
+    CF_GEMMA_3_12B(
+        modelId = "@cf/google/gemma-3-12b-it",
+        displayName = "Gemma 3 12B",
+        shortName = "Gemma 3 12B",
+        tierBadge = "Free · 12B",
+        subtitle = "Google's nimble 12B open model running natively on Cloudflare.",
+        bestFor = "Fast writing, brainstorming & low-neuron everyday Q&A",
+        specChips = listOf("Free Neurons", "12B", "Low Cost"),
+        provider = ModelProvider.CLOUDFLARE,
+        capability = ModelCapability.CHAT,
+        task = ModelTask.CHAT,
+        supportsImageInput = true,
+        supportedThinkingLevels = emptyList(),
+        defaultThinkingLevel = ThinkingLevelOption.LOW
+    ),
 
-    // --- Verified Free-Tier Native Cloudflare Workers AI: Vision & Translation ---
+    // --- Native Cloudflare Workers AI: Vision & Translation ---
     CF_LLAMA_3_2_11B_VISION(
         modelId = "@cf/meta/llama-3.2-11b-vision-instruct",
         displayName = "Llama 3.2 11B Vision",
@@ -615,14 +776,14 @@ enum class AiModelOption(
         defaultThinkingLevel = ThinkingLevelOption.LOW
     ),
 
-    // --- Custom OpenAI-Compatible API ---
+    // --- Default Custom OpenAI-Compatible API Slot ---
     CUSTOM_OPENAI(
         modelId = "custom-openai",
         displayName = "Custom API",
         shortName = "Custom",
         tierBadge = "BYOK",
         subtitle = "Connect OpenAI, OpenRouter, Groq, DeepSeek or any HTTPS endpoint.",
-        bestFor = "Using your own provider endpoint and custom model ID",
+        bestFor = "Quick default custom endpoint; add unlimited extra models anytime",
         specChips = listOf("HTTPS", "Streaming", "Any model"),
         provider = ModelProvider.CUSTOM,
         capability = ModelCapability.CHAT,
@@ -632,7 +793,7 @@ enum class AiModelOption(
         defaultThinkingLevel = ThinkingLevelOption.LOW
     ),
 
-    // --- Verified Free-Tier Native Cloudflare Workers AI: Text to Image ---
+    // --- Native Cloudflare Workers AI: Text to Image ---
     CF_FLUX_1_SCHNELL(
         modelId = "@cf/black-forest-labs/flux-1-schnell",
         displayName = "FLUX.1 Schnell",
@@ -678,8 +839,23 @@ enum class AiModelOption(
         supportedThinkingLevels = emptyList(),
         defaultThinkingLevel = ThinkingLevelOption.LOW
     ),
+    CF_SDXL_BASE_1_0(
+        modelId = "@cf/stabilityai/stable-diffusion-xl-base-1.0",
+        displayName = "SDXL Base 1.0",
+        shortName = "SDXL 1.0",
+        tierBadge = "Free · Classic",
+        subtitle = "Stability AI SDXL 1.0 diffusion generator with artistic versatility.",
+        bestFor = "Painterly illustrations, stylized concepts & classic diffusion art",
+        specChips = listOf("Free Neurons", "Text → Image", "SDXL"),
+        provider = ModelProvider.CLOUDFLARE,
+        capability = ModelCapability.IMAGE,
+        task = ModelTask.TEXT_TO_IMAGE,
+        supportsImageInput = false,
+        supportedThinkingLevels = emptyList(),
+        defaultThinkingLevel = ThinkingLevelOption.LOW
+    ),
 
-    // --- Voice: Text to Speech (Gemini, Sarvam & Free Native Cloudflare Workers AI) ---
+    // --- Voice: Text to Speech (Gemini, Sarvam & Cloudflare Workers AI) ---
     GEMINI_3_8_FLASH_TTS(
         modelId = "gemini-3.8-flash-tts",
         displayName = "Gemini 3.8 Flash TTS",
@@ -741,7 +917,7 @@ enum class AiModelOption(
         defaultThinkingLevel = ThinkingLevelOption.LOW
     ),
 
-    // --- Voice: Speech Recognition (Free Native Cloudflare Workers AI) ---
+    // --- Voice: Speech Recognition (Cloudflare Workers AI) ---
     CF_WHISPER_LARGE_V3_TURBO(
         modelId = "@cf/openai/whisper-large-v3-turbo",
         displayName = "Whisper Large v3 Turbo",
@@ -785,6 +961,9 @@ enum class AiModelOption(
     val isTranslation: Boolean
         get() = task == ModelTask.TRANSLATION
 
+    val supportsGoogleSearchGrounding: Boolean
+        get() = provider == ModelProvider.GEMINI && task == ModelTask.CHAT && !modelId.startsWith("gemma")
+
     fun clampThinking(requested: ThinkingLevelOption): ThinkingLevelOption {
         if (supportedThinkingLevels.isEmpty()) return defaultThinkingLevel
         if (requested in supportedThinkingLevels) return requested
@@ -803,20 +982,21 @@ enum class AiModelOption(
     }
 
     companion object {
-        fun fromModelId(id: String, fallback: AiModelOption = GEMINI_3_8_FLASH): AiModelOption =
-            when (id) {
-                "gemini-2.5-flash", "gemini-3-flash-preview",
+        fun fromModelId(id: String, fallback: AiModelOption = GEMINI_3_8_FLASH): AiModelOption {
+            entries.firstOrNull { it.modelId == id }?.let { return it }
+            return when (id) {
+                "gemini-3-flash-preview",
                 "gemini-nano-banana-2.1", "gemini-3-pro-image",
                 "gemini-omni-1.2-flash", "veo-3.1-generate-preview",
-                "openai/gpt-6.2-sol", "anthropic/claude-fable-5.2",
+                "openai/gpt-6.2-sol",
                 "@cf/cloudflare/clairic-flash", "meta/muse-ember-1.0",
                 "bytedance/seedance-1.5-pro", "google/gemini-omni-1.2-flash",
                 "kwaivgi/kling-v2.6" -> GEMINI_3_8_FLASH
-                "gemini-2.5-pro", "gemini-4-argon" -> GEMINI_4_HYDROGEN
+                "anthropic/claude-fable-5.2" -> CLAUDE_FABLE_5_2
+                "gemini-4-argon" -> GEMINI_4_HYDROGEN
                 "gemini-2.5-flash-lite" -> GEMINI_3_5_FLASH_LITE
                 "gemini-3.1-flash-tts-preview" -> GEMINI_3_8_FLASH_TTS
                 "sarvam-30b", "sarvam-m" -> SARVAM_105B_CONVERSATIONS
-                "@cf/deepseek-ai/deepseek-r1-distill-qwen-32b" -> CF_QWEN_QWQ_32B
                 "@cf/moondream/moondream3.1-9B-A2B" -> CF_LLAMA_3_2_11B_VISION
                 "bytedance/seedream-5.5", "klingai/kling-v4-image",
                 "openai/gpt-image-2.6-sunburst", "google/nano-banana-2.1",
@@ -824,8 +1004,9 @@ enum class AiModelOption(
                 "minimax/speech-2.6-turbo", "elevenlabs/eleven-v3" -> CF_DEEPGRAM_AURA_1
                 "elevenlabs/scribe-v3", "xai/grok-stt",
                 "openai/gpt-4o-transcribe" -> CF_WHISPER_LARGE_V3_TURBO
-                else -> entries.firstOrNull { it.modelId == id } ?: fallback
+                else -> fallback
             }
+        }
     }
 }
 
@@ -912,54 +1093,124 @@ data class ChatSettings(
     val model: AiModelOption = AiModelOption.GEMINI_3_8_FLASH,
     val thinkingLevel: ThinkingLevelOption = ThinkingLevelOption.MEDIUM,
     val ttsLanguageMode: TtsLanguageMode = TtsLanguageMode.AUTO,
-    val ttsLanguageCode: String = "", // Empty = Auto / Model Default (nothing pre-selected)
-    val ttsVoiceId: String = "", // Empty = Model Default (nothing pre-selected)
-    val translationTargetLang: String = "", // Empty = Auto
-    val customCloudflareModels: List<CustomCloudflareModel> = emptyList(),
-    val activeCustomCloudflareModelId: String = "",
+    val ttsLanguageCode: String = "",
+    val ttsVoiceId: String = "",
+    val translationTargetLang: String = "",
+    val customModels: List<CustomAiModel> = emptyList(),
+    val activeCustomModelId: String = "",
     val systemPrompt: String = "",
     val activePersonaId: String = "default",
     val temperature: Float? = null, // null = Model Default, otherwise 0.0f..1.5f
+    val topP: Float? = null, // null = Model Default, otherwise 0.1f..1.0f
+    val maxOutputTokens: Int? = null, // null = Model Default, otherwise 512..32768
+    val googleSearchGroundingEnabled: Boolean = false,
     val backgroundContinuationEnabled: Boolean = true
 ) {
-    val activeCustomCloudflareModel: CustomCloudflareModel?
-        get() = activeCustomCloudflareModelId.takeIf { it.isNotBlank() }?.let { id ->
-            customCloudflareModels.firstOrNull { it.modelId == id }
+    val activeCustomModel: CustomAiModel?
+        get() = activeCustomModelId.takeIf { it.isNotBlank() }?.let { id ->
+            customModels.firstOrNull { it.id == id || it.modelId == id }
         }
 
+    // Legacy compatibility views for callers expecting Cloudflare custom list
+    val customCloudflareModels: List<CustomCloudflareModel>
+        get() = customModels
+            .filter { it.protocol == ApiProtocol.CLOUDFLARE }
+            .map { CustomCloudflareModel(it.modelId, it.displayName, it.task) }
+
+    val activeCustomCloudflareModel: CustomCloudflareModel?
+        get() = activeCustomModel
+            ?.takeIf { it.protocol == ApiProtocol.CLOUDFLARE }
+            ?.let { CustomCloudflareModel(it.modelId, it.displayName, it.task) }
+
     val effectiveModelId: String
-        get() = activeCustomCloudflareModel?.modelId ?: model.modelId
+        get() = activeCustomModel?.modelId ?: model.modelId
 
     val effectiveDisplayName: String
-        get() = activeCustomCloudflareModel?.displayName ?: model.displayName
+        get() = activeCustomModel?.displayName ?: model.displayName
 
     val effectiveShortName: String
-        get() = activeCustomCloudflareModel?.shortName ?: model.shortName
+        get() = activeCustomModel?.shortName ?: model.shortName
 
     val effectiveProvider: ModelProvider
-        get() = if (activeCustomCloudflareModel != null) ModelProvider.CLOUDFLARE else model.provider
+        get() = activeCustomModel?.providerBucket ?: model.provider
+
+    val effectiveProtocol: ApiProtocol
+        get() = activeCustomModel?.protocol ?: when (model.provider) {
+            ModelProvider.GEMINI -> ApiProtocol.GEMINI
+            ModelProvider.ANTHROPIC -> ApiProtocol.ANTHROPIC
+            ModelProvider.SARVAM -> ApiProtocol.SARVAM
+            ModelProvider.CLOUDFLARE -> ApiProtocol.CLOUDFLARE
+            ModelProvider.CUSTOM -> ApiProtocol.OPENAI_COMPAT
+        }
+
+    val effectiveSourceLabel: String
+        get() = activeCustomModel?.source?.label ?: model.provider.label
 
     val effectiveCapability: ModelCapability
-        get() = activeCustomCloudflareModel?.capability ?: model.capability
+        get() = activeCustomModel?.capability ?: model.capability
 
     val effectiveTask: ModelTask
-        get() = activeCustomCloudflareModel?.task ?: model.task
+        get() = activeCustomModel?.task ?: model.task
 
     val effectiveTierBadge: String
-        get() = activeCustomCloudflareModel?.task?.label ?: model.tierBadge
+        get() = activeCustomModel?.let { "${it.source.shortLabel} · ${it.task.label}" } ?: model.tierBadge
 
     val effectiveSubtitle: String
-        get() = activeCustomCloudflareModel?.let { "Custom Cloudflare model · ${it.modelId}" }
-            ?: model.subtitle
+        get() = activeCustomModel?.let { "${it.source.label} · ${it.modelId}" } ?: model.subtitle
 
     val effectiveSupportsThinking: Boolean
-        get() = activeCustomCloudflareModel == null && model.supportsThinking
+        get() = activeCustomModel?.supportsThinking ?: model.supportsThinking
 
     val effectiveSupportsImageInput: Boolean
-        get() = activeCustomCloudflareModel?.supportsImageInput ?: model.supportsImageInput
+        get() = activeCustomModel?.supportsImageInput ?: model.supportsImageInput
+
+    val effectiveSupportsSearchGrounding: Boolean
+        get() {
+            val custom = activeCustomModel
+            if (custom != null) {
+                return custom.protocol == ApiProtocol.GEMINI &&
+                    custom.task == ModelTask.CHAT &&
+                    !custom.modelId.startsWith("gemma", ignoreCase = true)
+            }
+            return model.supportsGoogleSearchGrounding
+        }
+
+    val effectiveSupportedThinkingLevels: List<ThinkingLevelOption>
+        get() {
+            val custom = activeCustomModel
+            if (custom != null) {
+                return if (custom.supportsThinking) {
+                    listOf(
+                        ThinkingLevelOption.OFF,
+                        ThinkingLevelOption.LOW,
+                        ThinkingLevelOption.MEDIUM,
+                        ThinkingLevelOption.HIGH
+                    )
+                } else {
+                    emptyList()
+                }
+            }
+            return model.supportedThinkingLevels
+        }
 
     val effectiveThinkingLevel: ThinkingLevelOption
-        get() = model.clampThinking(thinkingLevel)
+        get() {
+            val levels = effectiveSupportedThinkingLevels
+            if (levels.isEmpty()) return thinkingLevel
+            if (thinkingLevel in levels) return thinkingLevel
+            return when (thinkingLevel) {
+                ThinkingLevelOption.OFF, ThinkingLevelOption.MINIMAL -> levels.first()
+                ThinkingLevelOption.XHIGH -> levels.last()
+                else -> levels.firstOrNull { it == ThinkingLevelOption.MEDIUM } ?: levels.first()
+            }
+        }
+
+    fun nextEffectiveThinkingLevel(): ThinkingLevelOption {
+        val levels = effectiveSupportedThinkingLevels
+        if (levels.isEmpty()) return thinkingLevel
+        val idx = levels.indexOf(effectiveThinkingLevel)
+        return levels[(idx + 1) % levels.size]
+    }
 
     val isTts: Boolean
         get() = effectiveTask == ModelTask.TTS
@@ -977,7 +1228,11 @@ data class ChatSettings(
         get() = systemPrompt.trim().ifBlank { PersonaCatalog.findById(activePersonaId).prompt }
 
     val hasCustomSystemControls: Boolean
-        get() = effectiveSystemPrompt.isNotEmpty() || temperature != null
+        get() = effectiveSystemPrompt.isNotEmpty() ||
+            temperature != null ||
+            topP != null ||
+            maxOutputTokens != null ||
+            googleSearchGroundingEnabled
 
     val activePersonaName: String
         get() {
@@ -991,14 +1246,10 @@ data class ChatSettings(
             }
         }
 
-    /**
-     * Only display the Video category tab when at least one Video model exists
-     * (e.g., added via Custom Cloudflare models), avoiding dead/empty tabs by default.
-     */
     val visibleCapabilities: List<ModelCapability>
         get() {
             val hasVideo = AiModelOption.entries.any { it.capability == ModelCapability.VIDEO } ||
-                customCloudflareModels.any { it.capability == ModelCapability.VIDEO }
+                customModels.any { it.capability == ModelCapability.VIDEO }
             return if (hasVideo) {
                 ModelCapability.entries
             } else {
@@ -1014,8 +1265,21 @@ data class LiveStreamState(
     val thoughtText: String = "",
     val answerText: String = "",
     val statusNote: String = "",
-    val startedAtMs: Long = System.currentTimeMillis()
-)
+    val startedAtMs: Long = System.currentTimeMillis(),
+    val firstTokenAtMs: Long? = null,
+    val estimatedTokens: Int = 0
+) {
+    val ttfbMs: Long?
+        get() = firstTokenAtMs?.let { (it - startedAtMs).coerceAtLeast(1L) }
+
+    val tokensPerSecond: Float
+        get() {
+            val first = firstTokenAtMs ?: return 0f
+            if (estimatedTokens <= 0) return 0f
+            val elapsedSec = ((System.currentTimeMillis() - first).coerceAtLeast(200L)) / 1000f
+            return estimatedTokens / elapsedSec
+        }
+}
 
 object AttachmentJsonCodec {
     fun encode(items: List<AttachmentItem>): String {
@@ -1062,10 +1326,6 @@ object AttachmentJsonCodec {
     }
 }
 
-/**
- * Pure, testable pre-flight validation for tasks that require an attached image or audio clip.
- * Prevents launching doomed generation jobs or foreground services when media is missing.
- */
 object MediaRequirementValidator {
     fun missingMediaMessage(
         task: ModelTask,

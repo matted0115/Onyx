@@ -75,7 +75,9 @@ import com.example.data.local.ChatMessageEntity
 import com.example.data.model.AttachmentItem
 import com.example.data.model.AttachmentJsonCodec
 import com.example.data.model.AttachmentType
+import com.example.data.model.CustomAiModel
 import com.example.ui.components.AbbreviationDetailSheet
+import com.example.ui.components.AddCustomModelSheet
 import com.example.ui.components.ApiKeysSheet
 import com.example.ui.components.AssistantMessageItem
 import com.example.ui.components.ChatComposer
@@ -101,7 +103,6 @@ import com.example.ui.markdown.openSafeExternalUrl
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalOnyxColors
 import kotlinx.coroutines.launch
-import java.io.File
 
 @Composable
 fun OnyxApp(viewModel: ChatViewModel) {
@@ -112,6 +113,8 @@ fun OnyxApp(viewModel: ChatViewModel) {
     val snackbarHostState = remember { SnackbarHostState() }
 
     var showModelSheet by remember { mutableStateOf(false) }
+    var showAddCustomModelSheet by remember { mutableStateOf(false) }
+    var editingCustomModel by remember { mutableStateOf<CustomAiModel?>(null) }
     var showApiKeysSheet by remember { mutableStateOf(false) }
     var showVoiceConfigSheet by remember { mutableStateOf(false) }
     var showTranslationSheet by remember { mutableStateOf(false) }
@@ -127,6 +130,7 @@ fun OnyxApp(viewModel: ChatViewModel) {
     var activeFootnote by remember { mutableStateOf<MarkdownFootnote?>(null) }
     var activeAbbreviation by remember { mutableStateOf<Pair<String, String>?>(null) }
     var selectableTextContent by remember { mutableStateOf<String?>(null) }
+    var askedNotificationPermission by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         viewModel.snackbarEvents.collect { message ->
@@ -168,6 +172,23 @@ fun OnyxApp(viewModel: ChatViewModel) {
             viewModel.startVoiceRecording()
         } else {
             viewModel.notify("Microphone permission is needed to record voice clips")
+        }
+    }
+
+    val notificationsPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { /* Graceful whether granted or denied — background replies still complete in-app */ }
+
+    val requestNotificationsIfHelpful: () -> Unit = {
+        if (!askedNotificationPermission && viewModel.settings.value.backgroundContinuationEnabled) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                askedNotificationPermission = true
+                notificationsPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
         }
     }
 
@@ -263,6 +284,7 @@ fun OnyxApp(viewModel: ChatViewModel) {
                 bottomBar = {
                     ChatComposerHost(
                         viewModel = viewModel,
+                        onBeforeSend = requestNotificationsIfHelpful,
                         onOpenApiKeys = { showApiKeysSheet = true },
                         onOpenModelPicker = { showModelSheet = true },
                         onOpenChatControls = { showChatControlsSheet = true },
@@ -294,6 +316,7 @@ fun OnyxApp(viewModel: ChatViewModel) {
                         showInChatSearch = false
                         inChatSearchQuery = ""
                     },
+                    onBeforeSend = requestNotificationsIfHelpful,
                     onLongPressUserMessage = { selectedPromptMessage = it },
                     onLongPressLink = { activeLinkActions = it },
                     onTapFootnote = { activeFootnote = it },
@@ -303,6 +326,10 @@ fun OnyxApp(viewModel: ChatViewModel) {
                     onOpenVideo = { activeVideoPlayer = it },
                     onViewCode = { activeCodeViewer = it },
                     onOpenModelPicker = { showModelSheet = true },
+                    onOpenAddCustomModel = {
+                        editingCustomModel = null
+                        showAddCustomModelSheet = true
+                    },
                     onOpenApiKeys = { showApiKeysSheet = true },
                     onShareText = shareText,
                     modifier = Modifier
@@ -319,10 +346,15 @@ fun OnyxApp(viewModel: ChatViewModel) {
                 settings = settings,
                 apiKeys = apiKeys,
                 onSelectModel = viewModel::selectModel,
-                onSelectCustomCloudflareModel = viewModel::selectCustomCloudflareModel,
-                onAddCustomCloudflareModel = viewModel::addCustomCloudflareModel,
-                onRemoveCustomCloudflareModel = viewModel::removeCustomCloudflareModel,
+                onSelectCustomModel = viewModel::selectCustomModel,
+                onOpenAddCustomModel = { target ->
+                    showModelSheet = false
+                    editingCustomModel = target
+                    showAddCustomModelSheet = true
+                },
+                onRemoveCustomModel = viewModel::removeCustomModel,
                 onSelectThinkingLevel = viewModel::selectThinkingLevel,
+                onToggleGoogleSearchGrounding = viewModel::toggleGoogleSearchGrounding,
                 onOpenVoiceConfig = {
                     showModelSheet = false
                     showVoiceConfigSheet = true
@@ -336,15 +368,38 @@ fun OnyxApp(viewModel: ChatViewModel) {
             )
         }
 
+        if (showAddCustomModelSheet) {
+            val apiKeys by viewModel.apiKeys.collectAsStateWithLifecycle()
+            AddCustomModelSheet(
+                editingModel = editingCustomModel,
+                apiKeys = apiKeys,
+                onSave = viewModel::saveCustomModel,
+                onFetchRemoteModels = viewModel::fetchRemoteModels,
+                onTestEndpoint = viewModel::testCustomEndpoint,
+                onDismiss = {
+                    showAddCustomModelSheet = false
+                    editingCustomModel = null
+                }
+            )
+        }
+
         if (showApiKeysSheet) {
             val apiKeys by viewModel.apiKeys.collectAsStateWithLifecycle()
+            val settings by viewModel.settings.collectAsStateWithLifecycle()
             ApiKeysSheet(
                 apiKeys = apiKeys,
+                customModelCount = settings.customModels.size,
                 onSaveSarvamKey = viewModel::saveSarvamKey,
                 onSaveGeminiKey = viewModel::saveGeminiKey,
+                onSaveAnthropicKey = viewModel::saveAnthropicKey,
                 onSaveCloudflareConfig = viewModel::saveCloudflareConfig,
                 onSaveCustomConfig = viewModel::saveCustomApiConfig,
                 onClearProvider = viewModel::clearProviderKey,
+                onTestProvider = viewModel::testProviderConnection,
+                onOpenAddCustomModel = {
+                    editingCustomModel = null
+                    showAddCustomModelSheet = true
+                },
                 onDismiss = { showApiKeysSheet = false }
             )
         }
@@ -563,6 +618,7 @@ private fun ChatFeedHost(
     searchQuery: String,
     onSearchQueryChange: (String) -> Unit,
     onCloseSearch: () -> Unit,
+    onBeforeSend: () -> Unit,
     onLongPressUserMessage: (ChatMessageEntity) -> Unit,
     onLongPressLink: (MarkdownLink) -> Unit,
     onTapFootnote: (MarkdownFootnote) -> Unit,
@@ -572,6 +628,7 @@ private fun ChatFeedHost(
     onOpenVideo: (AttachmentItem) -> Unit,
     onViewCode: (MarkdownBlock.CodeBlock) -> Unit,
     onOpenModelPicker: () -> Unit,
+    onOpenAddCustomModel: () -> Unit,
     onOpenApiKeys: () -> Unit,
     onShareText: (String) -> Unit,
     modifier: Modifier = Modifier
@@ -618,7 +675,6 @@ private fun ChatFeedHost(
         }
     }
 
-    // Scroll ONLY when a brand-new message ID is appended or thread switches — zero mid-stream jumps.
     LaunchedEffect(activeThreadId, lastMessageId) {
         if (messages.isNotEmpty() && !showSearchBar) {
             listState.animateScrollToItem(messages.lastIndex)
@@ -675,8 +731,8 @@ private fun ChatFeedHost(
                     settings = settings,
                     apiKeys = apiKeys,
                     onSelectPrompt = { prompt ->
-                        if (!apiKeys.isConfigured(settings.effectiveProvider)) {
-                            viewModel.notify("Add your ${settings.effectiveProvider.label} API key first")
+                        if (!viewModel.isActiveModelConfigured(settings, apiKeys)) {
+                            viewModel.notify("Add credentials for ${settings.effectiveSourceLabel} first")
                             onOpenApiKeys()
                         } else if (settings.effectiveTask.requiredAttachmentType != null) {
                             viewModel.loadPromptIntoComposer(prompt)
@@ -687,11 +743,13 @@ private fun ChatFeedHost(
                             }
                             viewModel.notify(mediaLabel)
                         } else {
+                            onBeforeSend()
                             viewModel.sendMessage(prompt)
                         }
                     },
                     onSelectCapability = viewModel::selectCapabilityDefault,
                     onOpenModelPicker = onOpenModelPicker,
+                    onOpenAddCustomModel = onOpenAddCustomModel,
                     onOpenApiKeys = onOpenApiKeys
                 )
             } else {
@@ -700,7 +758,7 @@ private fun ChatFeedHost(
                     contentPadding = PaddingValues(top = 8.dp, bottom = 32.dp),
                     modifier = Modifier
                         .fillMaxSize()
-                        .widthIn(max = 760.dp)
+                        .widthIn(max = 820.dp)
                 ) {
                     items(
                         items = messages,
@@ -720,7 +778,7 @@ private fun ChatFeedHost(
                             AssistantMessageItem(
                                 message = message,
                                 apiKeys = apiKeys,
-                                customCloudflareModels = settings.customCloudflareModels,
+                                customModels = settings.customModels,
                                 liveStream = if (liveStream?.messageId == message.id) liveStream else null,
                                 audioPlayback = audioPlayback,
                                 onRegenerate = { viewModel.regenerateMessage(message.id) },
@@ -767,7 +825,7 @@ private fun ChatFeedHost(
                         border = BorderStroke(1.dp, onyxColors.hairlineStrong),
                         shadowElevation = 4.dp,
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(48.dp)
                             .testTag("jump_to_bottom_button")
                     ) {
                         Box(contentAlignment = Alignment.Center) {
@@ -775,7 +833,7 @@ private fun ChatFeedHost(
                                 imageVector = Icons.Rounded.KeyboardArrowDown,
                                 contentDescription = stringResource(R.string.cd_jump_to_bottom),
                                 tint = MaterialTheme.colorScheme.onBackground,
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(22.dp)
                             )
                         }
                     }
@@ -802,25 +860,25 @@ private fun InChatSearchBar(
         border = BorderStroke(1.dp, onyxColors.hairlineStrong.copy(alpha = 0.7f)),
         modifier = Modifier
             .fillMaxWidth()
-            .widthIn(max = 760.dp)
+            .widthIn(max = 820.dp)
             .padding(horizontal = 12.dp, vertical = 6.dp)
             .testTag("in_chat_search_bar")
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(44.dp)
-                .padding(start = 12.dp, end = 4.dp),
+                .height(48.dp)
+                .padding(start = 12.dp, end = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Icon(
                 imageVector = Icons.Outlined.Search,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(17.dp)
+                modifier = Modifier.size(18.dp)
             )
-            Box(modifier = Modifier.weight(1f)) {
+            Box(modifier = Modifier.weight(1f).padding(start = 4.dp)) {
                 if (query.isEmpty()) {
                     Text(
                         text = "Find in conversation…",
@@ -850,39 +908,39 @@ private fun InChatSearchBar(
                 IconButton(
                     onClick = onPrev,
                     enabled = matchCount > 1,
-                    modifier = Modifier.size(34.dp)
+                    modifier = Modifier.size(44.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.KeyboardArrowUp,
                         contentDescription = "Previous match",
                         tint = if (matchCount > 1) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(19.dp)
                     )
                 }
                 IconButton(
                     onClick = onNext,
                     enabled = matchCount > 1,
-                    modifier = Modifier.size(34.dp)
+                    modifier = Modifier.size(44.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.KeyboardArrowDown,
                         contentDescription = "Next match",
                         tint = if (matchCount > 1) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(19.dp)
                     )
                 }
             }
             IconButton(
                 onClick = onClose,
                 modifier = Modifier
-                    .size(36.dp)
+                    .size(48.dp)
                     .testTag("close_in_chat_search_button")
             ) {
                 Icon(
                     imageVector = Icons.Outlined.Close,
                     contentDescription = "Close search",
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(17.dp)
+                    modifier = Modifier.size(18.dp)
                 )
             }
         }
@@ -892,6 +950,7 @@ private fun InChatSearchBar(
 @Composable
 private fun ChatComposerHost(
     viewModel: ChatViewModel,
+    onBeforeSend: () -> Unit,
     onOpenApiKeys: () -> Unit,
     onOpenModelPicker: () -> Unit,
     onOpenChatControls: () -> Unit,
@@ -908,7 +967,7 @@ private fun ChatComposerHost(
     val apiKeys by viewModel.apiKeys.collectAsStateWithLifecycle()
     val pendingAttachments by viewModel.pendingAttachments.collectAsStateWithLifecycle()
     val activeThreadIds by viewModel.activeThreadIds.collectAsStateWithLifecycle()
-    val isRecordingVoice by viewModel.isRecordingVoice.collectAsStateWithLifecycle()
+    val voiceRecordingState by viewModel.voiceRecordingState.collectAsStateWithLifecycle()
     val isGenerating = activeThreadId in activeThreadIds
 
     val requiredType = settings.effectiveTask.requiredAttachmentType
@@ -918,7 +977,7 @@ private fun ChatComposerHost(
         } else {
             messages.any { msg ->
                 AttachmentJsonCodec.decode(msg.attachmentsJson).any {
-                    it.type == requiredType && File(it.localFilePath).exists()
+                    it.type == requiredType && it.localFilePath.isNotBlank()
                 }
             }
         }
@@ -939,12 +998,13 @@ private fun ChatComposerHost(
         pendingAttachments = pendingAttachments,
         hasMediaInThread = hasMediaInThread,
         isGenerating = isGenerating,
-        isRecordingVoice = isRecordingVoice,
+        voiceRecordingState = voiceRecordingState,
         onSend = {
-            if (!apiKeys.isConfigured(settings.effectiveProvider)) {
-                viewModel.notify("Add your ${settings.effectiveProvider.label} credentials to send messages")
+            if (!viewModel.isActiveModelConfigured(settings, apiKeys)) {
+                viewModel.notify("Add credentials for ${settings.effectiveSourceLabel} to send messages")
                 onOpenApiKeys()
             } else {
+                onBeforeSend()
                 val text = draft
                 if (viewModel.sendMessage(text)) {
                     draft = ""
@@ -956,8 +1016,10 @@ private fun ChatComposerHost(
         onPickAudio = onPickAudio,
         onPickFiles = onPickFiles,
         onToggleVoiceRecord = onToggleVoiceRecord,
+        onCancelVoiceRecord = viewModel::cancelVoiceRecording,
         onRemoveAttachment = viewModel::removeAttachment,
         onCycleThinkingLevel = viewModel::cycleThinkingLevel,
+        onToggleGoogleSearchGrounding = viewModel::toggleGoogleSearchGrounding,
         onOpenVoiceConfig = onOpenVoiceConfig,
         onOpenTranslationConfig = onOpenTranslationConfig,
         onOpenModelPicker = onOpenModelPicker,

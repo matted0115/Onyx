@@ -208,6 +208,18 @@ sealed interface MarkdownBlock {
     ) : MarkdownBlock
 
     @Immutable
+    data class CsvTableBlock(
+        val table: ParsedCsvTable,
+        val fallbackCodeBlock: CodeBlock
+    ) : MarkdownBlock
+
+    @Immutable
+    data class ColorPaletteBlock(
+        val swatches: List<PaletteSwatchItem>,
+        val fallbackCodeBlock: CodeBlock
+    ) : MarkdownBlock
+
+    @Immutable
     data class MathBlock(val expression: String) : MarkdownBlock
 
     /**
@@ -1167,8 +1179,23 @@ private fun routeSpecializedCodeBlock(
                 fallbackCodeBlock = codeBlock
             )
         }
+        parseMermaidStateDiagram(codeBlock.code)?.let { diagram ->
+            return MarkdownBlock.DiagramBlock(diagram = diagram, fallbackCodeBlock = codeBlock)
+        }
         parseMermaidDiagram(codeBlock.code)?.let { diagram ->
             return MarkdownBlock.DiagramBlock(diagram = diagram, fallbackCodeBlock = codeBlock)
+        }
+    }
+
+    if (isClosed && (lang == "csv" || lang == "tsv")) {
+        parseCsvTable(codeBlock.code, forceTsv = lang == "tsv")?.let { table ->
+            return MarkdownBlock.CsvTableBlock(table = table, fallbackCodeBlock = codeBlock)
+        }
+    }
+
+    if (isClosed && (lang == "palette" || lang == "colors" || lang == "color-palette" || lang == "swatches")) {
+        parseColorPalette(codeBlock.code)?.let { swatches ->
+            return MarkdownBlock.ColorPaletteBlock(swatches = swatches, fallbackCodeBlock = codeBlock)
         }
     }
 
@@ -1834,6 +1861,8 @@ private fun extractLinksFromDocument(
                 is MarkdownBlock.ChartBlock,
                 is MarkdownBlock.TimelineBlock,
                 is MarkdownBlock.JsonTreeBlock,
+                is MarkdownBlock.CsvTableBlock,
+                is MarkdownBlock.ColorPaletteBlock,
                 is MarkdownBlock.MathBlock,
                 MarkdownBlock.Divider -> Unit
             }

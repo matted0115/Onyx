@@ -29,6 +29,8 @@ class ExampleRobolectricTest {
 
         vault.saveSarvamKey("test_sarvam_token_1234")
         vault.saveGeminiKey("test_gemini_token_5678")
+        vault.saveAnthropicKey("sk-ant-test-token-4321")
+        vault.saveCustomModelKey("custom-model-groq-1", "gsk_test_groq_key_9999")
         vault.saveCustomConfig(
             label = "OpenRouter",
             baseUrl = "https://openrouter.ai/api/v1",
@@ -39,12 +41,17 @@ class ExampleRobolectricTest {
         val saved = vault.config.value
         assertTrue(saved.isConfigured(ModelProvider.SARVAM))
         assertTrue(saved.isConfigured(ModelProvider.GEMINI))
+        assertTrue(saved.isConfigured(ModelProvider.ANTHROPIC))
         assertTrue(saved.isConfigured(ModelProvider.CUSTOM))
         assertEquals("test_sarvam_token_1234", saved.sarvamApiKey)
         assertEquals("test_gemini_token_5678", saved.geminiApiKey)
+        assertEquals("sk-ant-test-token-4321", saved.anthropicApiKey)
+        assertEquals("gsk_test_groq_key_9999", saved.customModelKeys["custom-model-groq-1"])
         assertEquals("OpenRouter", saved.customProviderLabel)
 
         vault.clearProvider(ModelProvider.SARVAM)
+        vault.removeCustomModelKey("custom-model-groq-1")
         assertFalse(vault.config.value.isConfigured(ModelProvider.SARVAM))
+        assertFalse(vault.config.value.customModelKeys.containsKey("custom-model-groq-1"))
     }
 }
